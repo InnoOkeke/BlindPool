@@ -134,9 +134,20 @@ export const FACTORY_ABI = [
   },
 ] as const;
 
+export const PORTAL_ABI = [
+  {
+    type: 'function',
+    name: 'SALT_LOCK_FEE',
+    stateMutability: 'view',
+    inputs: [],
+    outputs: [{ type: 'uint256' }],
+  },
+] as const;
+
 export const LAUNCHER_ABI = [
   { type: 'function', name: 'name', stateMutability: 'view', inputs: [], outputs: [{ type: 'string' }] },
   { type: 'function', name: 'symbol', stateMutability: 'view', inputs: [], outputs: [{ type: 'string' }] },
+  { type: 'function', name: 'creator', stateMutability: 'view', inputs: [], outputs: [{ type: 'address' }] },
   { type: 'function', name: 'state', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint8' }] },
   { type: 'function', name: 'bidderCount', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
   { type: 'function', name: 'targetRaiseUnits', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint64' }] },
@@ -145,6 +156,21 @@ export const LAUNCHER_ABI = [
   { type: 'function', name: 'revealedTotalUnits', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint64' }] },
   { type: 'function', name: 'token', stateMutability: 'view', inputs: [], outputs: [{ type: 'address' }] },
   { type: 'function', name: 'pool', stateMutability: 'view', inputs: [], outputs: [{ type: 'address' }] },
+  { type: 'function', name: 'getEncryptedTotalCommitted', stateMutability: 'view', inputs: [], outputs: [{ type: 'bytes32' }] },
+  {
+    type: 'function',
+    name: 'getEncryptedBid',
+    stateMutability: 'view',
+    inputs: [{ name: 'bidder', type: 'address' }],
+    outputs: [{ type: 'bytes32' }],
+  },
+  {
+    type: 'function',
+    name: 'hasBid',
+    stateMutability: 'view',
+    inputs: [{ name: 'bidder', type: 'address' }],
+    outputs: [{ type: 'bool' }],
+  },
   {
     type: 'function',
     name: 'placeBlindBid',

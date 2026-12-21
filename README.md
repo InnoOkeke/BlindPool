@@ -68,7 +68,10 @@ BNB_Privacy/
 | **`ConfidentialBNB (cBNB)`** | [`0xb4b227ef70bc37a12310412b0884f1b9d635ee16`](https://testnet.bscscan.com/address/0xb4b227ef70bc37a12310412b0884f1b9d635ee16) |
 | **`BlindPoolLauncherFactory` (`lf-v1`)** | [`0x7b851ccf56ede227dafe9300f71e58a7465f8343`](https://testnet.bscscan.com/address/0x7b851ccf56ede227dafe9300f71e58a7465f8343) |
 | **`BlindPoolLauncher` (Beacon Impl)** | [`0x4B707B10E48E745267a5ba9C28B008D10867e9CD`](https://testnet.bscscan.com/address/0x4B707B10E48E745267a5ba9C28B008D10867e9CD) |
+| **Genesis Launch (`BlindPool Genesis — $BPOOL`)** | [`0xa9415e56266E5C306c7E931812B349D1BA484Dcf`](https://testnet.bscscan.com/address/0xa9415e56266E5C306c7E931812B349D1BA484Dcf) |
+| **Locked Flap `0x7777` Token Address** | `0x02aB01167a020890339426773731e01B74Ba7777` |
 | **Live Zama FHE `shield()` Tx Proof** | [`0x7dd68cac...0d1c`](https://testnet.bscscan.com/tx/0x7dd68cac8829ac3b82c6874d75c29d404b4a5dbed2a70e99c947bce3270c0d1c) |
+| **Live Zama FHE `placeBlindBid()` Tx Proof** | [`0xb8b019a1...dcc4`](https://testnet.bscscan.com/tx/0xb8b019a1d973163bf65e2558cde4f821fa4449a2b8114cb3b0baccd82f42dcc4) |
 
 ### Protocol Dependencies (BSC Testnet)
 - **Flap Direct Launch Portal (Hub):** `0x000042108465206185A077Edc3F3fd2b49060000`

@@ -32,6 +32,7 @@ export interface BlindPoolLaunchItem {
   tokenAddress: string | null;
   poolAddress: string | null;
   encryptedTotalHandle: string;
+  isLiveOnchain?: boolean;
 }
 
 export function makeFakeHandle(seed: string): string {

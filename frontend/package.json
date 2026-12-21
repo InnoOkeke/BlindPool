@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@fhevm/sdk": "^0.14.10",
     "lucide-react": "^0.475.0",
     "next": "^15.2.4",
     "react": "^19.0.0",

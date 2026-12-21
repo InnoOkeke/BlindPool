@@ -23,7 +23,11 @@
   - BscScan: https://testnet.bscscan.com/address/0x4B707B10E48E745267a5ba9C28B008D10867e9CD
 - **Official Flap Direct Launch Portal (Hub):** `0x000042108465206185A077Edc3F3fd2b49060000`
 - **Live Zama FHE `shield(0.001 tBNB)` Tx:** https://testnet.bscscan.com/tx/0x7dd68cac8829ac3b82c6874d75c29d404b4a5dbed2a70e99c947bce3270c0d1c
-- **Live Zama FHE `euint64` Ciphertext Handle:** `0xec8e3f1d9988efa9817b76713b312b12180efc0778ff00000000000000610500`
+- **Genesis BlindPool (`$BPOOL`) Launcher:** https://testnet.bscscan.com/address/0xa9415e56266E5C306c7E931812B349D1BA484Dcf
+- **Locked Flap `0x7777` Vanity Token:** `0x02aB01167a020890339426773731e01B74Ba7777`
+- **Genesis Create Launch Tx:** https://testnet.bscscan.com/tx/0x438e0b07f3c96ca51aaac0968699a7cec05dcf2d58bdcefa509622e2d23656c4
+- **Live Zama FHE `placeBlindBid()` Tx:** https://testnet.bscscan.com/tx/0xb8b019a1d973163bf65e2558cde4f821fa4449a2b8114cb3b0baccd82f42dcc4
+- **Live Encrypted Total Pool `euint64` Handle:** `0x3c25a136fe015cb26ad9ba4e33c86d1d0998f158c7ff00000000000000610500`
 
 ---
 

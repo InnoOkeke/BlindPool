@@ -13,7 +13,9 @@
     "deploy:local": "hardhat run scripts/deploy.ts --network hardhatMainnet",
     "check:bscTestnet": "hardhat run scripts/check-balance.ts --network bscTestnet",
     "deploy:bscTestnet": "hardhat run scripts/deploy.ts --network bscTestnet",
-    "smoke:bscTestnet": "hardhat run scripts/smoke-testnet.ts --network bscTestnet"
+    "smoke:bscTestnet": "hardhat run scripts/smoke-testnet.ts --network bscTestnet",
+    "genesis:bscTestnet": "hardhat run scripts/launch-genesis.ts --network bscTestnet",
+    "bid:bscTestnet": "hardhat run scripts/bid-genesis.ts --network bscTestnet"
   },
   "dependencies": {
     "@fhevm/solidity": "^0.14.9",

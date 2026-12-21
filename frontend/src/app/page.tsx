@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   ArrowRight,
   Clock,
@@ -11,6 +11,7 @@ import {
   CheckCircle2,
   ExternalLink,
   AlertCircle,
+  RefreshCw,
 } from 'lucide-react';
 import { parseEther, type Address } from 'viem';
 import { Navbar } from '@/components/Navbar';
@@ -18,7 +19,16 @@ import { HowItWorksStrip } from '@/components/HowItWorksStrip';
 import { LaunchRoom } from '@/components/LaunchRoom';
 import { CreateLaunchModal } from '@/components/CreateLaunchModal';
 import { VaultDrawer } from '@/components/VaultDrawer';
-import { BSC_TESTNET, CBNB_ABI, DEPLOYED_ADDRESSES } from '@/lib/contracts';
+import {
+  BSC_TESTNET,
+  CBNB_ABI,
+  DEPLOYED_ADDRESSES,
+  FACTORY_ABI,
+  LAUNCHER_ABI,
+} from '@/lib/contracts';
+import { encryptBidUnitsForBscTestnet } from '@/lib/fheBrowser';
+import { mineFlapVanitySaltInBrowser } from '@/lib/flapSalt';
+import { fetchFlapSaltLockFee, fetchLiveBscTestnetLaunches } from '@/lib/liveChain';
 import {
   INITIAL_SANDBOX_LAUNCHES,
   type BlindPoolLaunchItem,
@@ -34,18 +44,27 @@ import {
 } from '@/lib/wallet';
 
 export default function BlindPoolHome() {
-  const [mode, setMode] = useState<'demo' | 'live'>('demo');
-  const [launches, setLaunches] = useState<BlindPoolLaunchItem[]>(INITIAL_SANDBOX_LAUNCHES);
+  const [mode, setMode] = useState<'demo' | 'live'>('live');
+  const [demoLaunches, setDemoLaunches] = useState<BlindPoolLaunchItem[]>(INITIAL_SANDBOX_LAUNCHES);
+  const [liveLaunches, setLiveLaunches] = useState<BlindPoolLaunchItem[]>([]);
+  const [loadingLive, setLoadingLive] = useState(true);
   const [selectedLaunchId, setSelectedLaunchId] = useState<string | null>(null);
   const [filter, setFilter] = useState<'all' | 'bidding' | 'launched'>('all');
 
   // Wallet & Vault state
-  const [walletAddress, setWalletAddress] = useState<string | null>(null);
-  const [walletBalanceStr, setWalletBalanceStr] = useState('5.0000');
+  const [walletAddress, setWalletAddress] = useState<Address | null>(null);
+  const [walletBalanceStr, setWalletBalanceStr] = useState('0.0000');
   const [connecting, setConnecting] = useState(false);
   const [walletError, setWalletError] = useState<string | null>(null);
 
-  // Vault state
+  // Live action status
+  const [creatingLaunch, setCreatingLaunch] = useState(false);
+  const [createProgress, setCreateProgress] = useState<string | null>(null);
+  const [actionPending, setActionPending] = useState(false);
+  const [actionStatus, setActionStatus] = useState<string | null>(null);
+  const [lastTxHash, setLastTxHash] = useState<string | null>(null);
+
+  // Demo vault balances (also displays optimistic updates after live shields)
   const [publicBnb, setPublicBnb] = useState(5.0);
   const [shieldedBnb, setShieldedBnb] = useState(2.5);
   const [balanceDecrypted, setBalanceDecrypted] = useState(true);
@@ -53,8 +72,34 @@ export default function BlindPoolHome() {
   const [vaultOpen, setVaultOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
 
+  const launches = mode === 'live' ? liveLaunches : demoLaunches;
   const activeWalletLabel = walletAddress ? shortenAddress(walletAddress) : '0xYou...DEMO';
   const selectedLaunch = launches.find((l) => l.id === selectedLaunchId) || null;
+
+  const refreshLiveLaunches = useCallback(async (addr?: Address | null) => {
+    setLoadingLive(true);
+    try {
+      const items = await fetchLiveBscTestnetLaunches(addr ?? null);
+      setLiveLaunches(items);
+    } catch (err: unknown) {
+      setWalletError(err instanceof Error ? err.message : 'Failed to load live BSC Testnet launches.');
+    } finally {
+      setLoadingLive(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshLiveLaunches(walletAddress);
+  }, [refreshLiveLaunches, walletAddress]);
+
+  async function ensureConnectedWallet(): Promise<Address> {
+    if (walletAddress) return walletAddress;
+    const res = await connectInjectedWallet();
+    setWalletAddress(res.address);
+    setWalletBalanceStr(res.balanceBnb);
+    setPublicBnb(Number(res.balanceBnb) || 0);
+    return res.address;
+  }
 
   async function handleConnectWallet() {
     setConnecting(true);
@@ -63,6 +108,7 @@ export default function BlindPoolHome() {
       const res = await connectInjectedWallet();
       setWalletAddress(res.address);
       setWalletBalanceStr(res.balanceBnb);
+      setPublicBnb(Number(res.balanceBnb) || 0);
       setMode('live');
     } catch (err: unknown) {
       setWalletError(err instanceof Error ? err.message : 'Failed to connect wallet.');
@@ -72,17 +118,19 @@ export default function BlindPoolHome() {
   }
 
   async function handleShield(amount: number) {
-    if (mode === 'live' && walletAddress) {
+    if (mode === 'live') {
       try {
         setWalletError(null);
-        const walletClient = getInjectedWalletClient(walletAddress as Address);
+        const account = await ensureConnectedWallet();
+        const walletClient = getInjectedWalletClient(account);
         const hash = await walletClient.writeContract({
           address: DEPLOYED_ADDRESSES.cBNB,
           abi: CBNB_ABI,
           functionName: 'shield',
-          args: [walletAddress as Address],
+          args: [account],
           value: parseEther(amount.toString()),
         });
+        setLastTxHash(hash);
         await bscTestnetPublicClient.waitForTransactionReceipt({ hash });
       } catch (err: unknown) {
         setWalletError(err instanceof Error ? err.message : 'BSC Testnet shield transaction failed.');
@@ -98,7 +146,7 @@ export default function BlindPoolHome() {
     setPublicBnb((b) => Number((b + amount).toFixed(6)));
   }
 
-  function handleCreateLaunch(data: {
+  async function handleCreateLaunch(data: {
     name: string;
     symbol: string;
     tagline: string;
@@ -106,6 +154,67 @@ export default function BlindPoolHome() {
     maxBidPerWalletBnb: number;
     durationMinutes: number;
   }) {
+    if (mode === 'live') {
+      setCreatingLaunch(true);
+      setWalletError(null);
+      try {
+        const account = await ensureConnectedWallet();
+        setCreateProgress('Mining Flap 0x...7777 vanity token salt in browser...');
+        const { salt, predictedToken } = await mineFlapVanitySaltInBrowser(
+          `${data.symbol}-${account}`,
+          (n) => setCreateProgress(`Mining Flap 0x...7777 vanity salt (${n.toLocaleString()} hashes)...`),
+        );
+
+        setCreateProgress(`Salt mined (${shortenAddress(predictedToken)}). Reading Flap salt-lock fee...`);
+        const saltFee = await fetchFlapSaltLockFee();
+
+        const targetUnits = BigInt(Math.max(1000, Math.round(data.targetRaiseBnb * 1_000_000)));
+        const maxCapUnits = BigInt(Math.max(500, Math.round(data.maxBidPerWalletBnb * 1_000_000)));
+        const durationSec = BigInt(Math.max(300, Math.round(data.durationMinutes * 60)));
+
+        setCreateProgress('Confirm createDirectLaunch in MetaMask (locks salt on Flap Portal)...');
+        const walletClient = getInjectedWalletClient(account);
+        const hash = await walletClient.writeContract({
+          address: DEPLOYED_ADDRESSES.factory,
+          abi: FACTORY_ABI,
+          functionName: 'createDirectLaunch',
+          args: [
+            {
+              name: data.name,
+              symbol: data.symbol,
+              meta: `https://blindpool-eight.vercel.app/${data.symbol.toLowerCase()}.json`,
+              salt,
+              targetRaiseUnits: targetUnits,
+              maxBidPerWalletUnits: maxCapUnits > targetUnits ? targetUnits : maxCapUnits,
+              saleDuration: durationSec,
+            },
+          ],
+          value: saltFee,
+        });
+
+        setLastTxHash(hash);
+        setCreateProgress('Waiting for BSC Testnet confirmation...');
+        await bscTestnetPublicClient.waitForTransactionReceipt({ hash });
+
+        const refreshed = await fetchLiveBscTestnetLaunches(account);
+        setLiveLaunches(refreshed);
+        setCreateOpen(false);
+        if (refreshed[0]) {
+          setSelectedLaunchId(refreshed[0].id);
+          setActionStatus(
+            `Live BlindPool deployed on BSC Testnet! Flap vanity token locked: ${predictedToken}`,
+          );
+        }
+      } catch (err: unknown) {
+        setWalletError(err instanceof Error ? err.message : 'Live BSC Testnet launch creation failed.');
+      } finally {
+        setCreatingLaunch(false);
+        setCreateProgress(null);
+      }
+      return;
+    }
+
+    // Demo mode
     const id = `${data.symbol.toLowerCase()}-${Date.now()}`;
     const newItem: BlindPoolLaunchItem = {
       id,
@@ -126,12 +235,81 @@ export default function BlindPoolHome() {
       poolAddress: null,
       encryptedTotalHandle: makeFakeHandle(`total-${id}`),
     };
-    setLaunches((prev) => [newItem, ...prev]);
+    setDemoLaunches((prev) => [newItem, ...prev]);
+    setCreateOpen(false);
     setSelectedLaunchId(id);
   }
 
-  function handlePlaceBid(launchId: string, requestedBnb: number) {
-    setLaunches((prev) =>
+  async function handlePlaceBid(launchId: string, requestedBnb: number) {
+    if (mode === 'live') {
+      const target = liveLaunches.find((l) => l.id === launchId);
+      if (!target) return;
+
+      setActionPending(true);
+      setWalletError(null);
+      setLastTxHash(null);
+
+      try {
+        const account = await ensureConnectedWallet();
+        const launcherAddr = target.address as Address;
+        const walletClient = getInjectedWalletClient(account);
+        const bidUnits = BigInt(Math.max(1, Math.round(requestedBnb * 1_000_000)));
+
+        // Step 1: Ensure operator approval on ConfidentialBNB
+        setActionStatus('Checking cBNB operator permission on BSC Testnet...');
+        const isOp = await bscTestnetPublicClient.readContract({
+          address: DEPLOYED_ADDRESSES.cBNB,
+          abi: CBNB_ABI,
+          functionName: 'isOperator',
+          args: [account, launcherAddr],
+        });
+        if (!isOp) {
+          setActionStatus('Confirm cBNB operator approval in MetaMask (1/2)...');
+          const until = Math.floor(Date.now() / 1000) + 30 * 24 * 3600;
+          const opHash = await walletClient.writeContract({
+            address: DEPLOYED_ADDRESSES.cBNB,
+            abi: CBNB_ABI,
+            functionName: 'setOperator',
+            args: [launcherAddr, until],
+          });
+          await bscTestnetPublicClient.waitForTransactionReceipt({ hash: opHash });
+        }
+
+        // Step 2: Client-side Zama FHE encryption + ZK input proof via live BSC Testnet relayer
+        setActionStatus('Encrypting bid client-side via Zama FHEVM SDK & BSC Testnet relayer...');
+        const { externalHandle, inputProof } = await encryptBidUnitsForBscTestnet({
+          units: bidUnits,
+          contractAddress: launcherAddr,
+          userAddress: account,
+        });
+
+        // Step 3: Submit encrypted bid onchain
+        setActionStatus('Confirm placeBlindBid() in MetaMask...');
+        const bidHash = await walletClient.writeContract({
+          address: launcherAddr,
+          abi: LAUNCHER_ABI,
+          functionName: 'placeBlindBid',
+          args: [externalHandle, inputProof],
+        });
+        setLastTxHash(bidHash);
+        setActionStatus('Waiting for BSC Testnet confirmation...');
+        await bscTestnetPublicClient.waitForTransactionReceipt({ hash: bidHash });
+
+        setActionStatus(
+          `Real encrypted Zama FHE bid confirmed on BSC Testnet! Handle: ${externalHandle.slice(0, 18)}...`,
+        );
+        await refreshLiveLaunches(account);
+      } catch (err: unknown) {
+        setActionStatus(null);
+        setWalletError(err instanceof Error ? err.message : 'Encrypted bid submission failed.');
+      } finally {
+        setActionPending(false);
+      }
+      return;
+    }
+
+    // Demo mode
+    setDemoLaunches((prev) =>
       prev.map((launch) => {
         if (launch.id !== launchId || launch.phase !== 'BIDDING') return launch;
         const existing = launch.bidders.find((b) => b.isUser);
@@ -174,7 +352,7 @@ export default function BlindPoolHome() {
   }
 
   function handleCloseAndLaunch(launchId: string) {
-    setLaunches((prev) =>
+    setDemoLaunches((prev) =>
       prev.map((launch) => {
         if (launch.id !== launchId || launch.phase !== 'BIDDING') return launch;
         const total = Number(launch.bidders.reduce((acc, b) => acc + b.bidBnb, 0).toFixed(6));
@@ -201,7 +379,7 @@ export default function BlindPoolHome() {
   }
 
   function handleSettleAndClaim(launchId: string, stealthAddress: string) {
-    setLaunches((prev) =>
+    setDemoLaunches((prev) =>
       prev.map((launch) => {
         if (launch.id !== launchId || launch.phase !== 'LAUNCHED' || launch.revealedTotalBnb === null) return launch;
         const userBidder = launch.bidders.find((b) => b.isUser);
@@ -237,7 +415,7 @@ export default function BlindPoolHome() {
   }
 
   function handleClaimFailedRefund(launchId: string) {
-    setLaunches((prev) =>
+    setDemoLaunches((prev) =>
       prev.map((launch) => {
         if (launch.id !== launchId || launch.phase !== 'FAILED') return launch;
         const userBidder = launch.bidders.find((b) => b.isUser);
@@ -259,13 +437,18 @@ export default function BlindPoolHome() {
     return true;
   });
 
-  const featured = launches[0];
+  const featured = launches[0] || INITIAL_SANDBOX_LAUNCHES[0];
 
   return (
     <div className="min-h-screen bg-[#f7f7fa] text-[#14112b]">
       <Navbar
         mode={mode}
-        onModeChange={setMode}
+        onModeChange={(m) => {
+          setMode(m);
+          setSelectedLaunchId(null);
+          setActionStatus(null);
+          setLastTxHash(null);
+        }}
         walletAddress={walletAddress}
         walletBalance={walletBalanceStr}
         shieldedBalanceBnb={shieldedBnb}
@@ -276,7 +459,7 @@ export default function BlindPoolHome() {
         connecting={connecting}
       />
 
-      {/* Owo-Back Signature Solid Indigo Hero Band (Home View) */}
+      {/* Solid Indigo Hero Band (Home View) */}
       {!selectedLaunch && (
         <section className="border-b border-[#17113d] bg-[#261c66] text-white">
           <div className="mx-auto grid max-w-6xl grid-cols-1 items-center gap-8 px-4 py-12 sm:px-6 lg:grid-cols-12 lg:py-16">
@@ -305,7 +488,7 @@ export default function BlindPoolHome() {
                   onClick={() => setSelectedLaunchId(featured?.id || null)}
                   className="flex items-center gap-2 rounded-[4px] bg-white px-5 py-3 text-sm font-bold text-[#14112b] transition hover:bg-[#ece8fb]"
                 >
-                  Open Live Launch ({featured?.symbol})
+                  Open {mode === 'live' ? 'Genesis Launch' : 'Demo Launch'} ({featured?.symbol})
                   <ArrowRight className="h-4 w-4" />
                 </button>
                 <button
@@ -325,19 +508,19 @@ export default function BlindPoolHome() {
               </div>
             </div>
 
-            {/* Iconic Crisp White Ledger Receipt Card on Solid Indigo Field */}
+            {/* White Ledger Receipt Card on Solid Indigo Field */}
             {featured && (
               <div className="lg:col-span-5">
-                <div className="rounded-[4px] bg-white p-6 text-[#14112b] border-2 border-[#17113d]">
+                <div className="rounded-[4px] border-2 border-[#17113d] bg-white p-6 text-[#14112b]">
                   <div className="flex items-center justify-between text-xs text-[#57546e]">
-                    <span>Active BlindPool Launch</span>
+                    <span>{featured.isLiveOnchain ? 'Live on BSC Testnet' : 'Active BlindPool Launch'}</span>
                     <span className="font-mono-code font-semibold text-[#4c22b8]">${featured.symbol}</span>
                   </div>
 
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <p className="font-mono-code text-4xl font-extrabold tracking-tight text-[#14112b]">
-                        {featured.targetRaiseBnb.toFixed(2)} BNB
+                        {featured.targetRaiseBnb} BNB
                       </p>
                       <p className="mt-0.5 text-xs text-[#57546e]">Target liquidity to Flap V2 Pool</p>
                     </div>
@@ -365,7 +548,6 @@ export default function BlindPoolHome() {
       )}
 
       <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
-        {/* Wallet Error */}
         {walletError && (
           <div className="mb-5 flex items-center gap-2 rounded-[4px] border border-[#c8102e] bg-[#fbe5e8] px-4 py-3 text-xs font-medium text-[#c8102e]">
             <AlertCircle className="h-4 w-4 shrink-0" />
@@ -379,13 +561,16 @@ export default function BlindPoolHome() {
             <div className="flex items-center gap-2">
               <CheckCircle2 className="h-4 w-4 shrink-0 text-[#0b6b4a]" />
               <span>
-                <strong className="text-[#14112b]">Interactive Demo Mode:</strong> Mirrors our verified Zama FHEVM +
-                Flap Pool Launch contracts (5/5 Hardhat FHE tests passing) with zero gas.
+                <strong className="text-[#14112b]">Interactive Demo Mode:</strong> Test all 4 steps including
+                fast-forward Flap clearing &amp; stealth claims in 10 seconds with zero gas.
               </span>
             </div>
             <button
               type="button"
-              onClick={() => setMode('live')}
+              onClick={() => {
+                setMode('live');
+                setSelectedLaunchId(null);
+              }}
               className="font-semibold text-[#4c22b8] hover:underline"
             >
               Switch to BSC Testnet Live →
@@ -396,16 +581,7 @@ export default function BlindPoolHome() {
             <div className="flex flex-wrap items-center gap-2">
               <Shield className="h-4 w-4 shrink-0 text-[#4c22b8]" />
               <span>
-                <strong>BSC Testnet Live (Chain 97):</strong>{' '}
-                <a
-                  href={`${BSC_TESTNET.explorerUrl}/address/${DEPLOYED_ADDRESSES.cBNB}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="font-mono-code font-semibold text-[#4c22b8] underline"
-                >
-                  cBNB {shortenAddress(DEPLOYED_ADDRESSES.cBNB)}
-                </a>{' '}
-                ·{' '}
+                <strong>BSC Testnet Live (Chain 97):</strong> Reading live pools from{' '}
                 <a
                   href={`${BSC_TESTNET.explorerUrl}/address/${DEPLOYED_ADDRESSES.factory}`}
                   target="_blank"
@@ -414,16 +590,28 @@ export default function BlindPoolHome() {
                 >
                   Factory {shortenAddress(DEPLOYED_ADDRESSES.factory)}
                 </a>{' '}
+                ·{' '}
+                <a
+                  href={`${BSC_TESTNET.explorerUrl}/address/${DEPLOYED_ADDRESSES.cBNB}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-mono-code font-semibold text-[#4c22b8] underline"
+                >
+                  cBNB {shortenAddress(DEPLOYED_ADDRESSES.cBNB)}
+                </a>{' '}
                 · Flap Portal{' '}
                 <span className="font-mono-code font-semibold">{shortenAddress(BSC_TESTNET.flapPortal)}</span>
               </span>
             </div>
             <button
               type="button"
-              onClick={() => setMode('demo')}
+              onClick={() => {
+                setMode('demo');
+                setSelectedLaunchId(null);
+              }}
               className="font-semibold text-[#14112b] hover:underline"
             >
-              Back to Demo
+              Try Zero-Gas Interactive Demo →
             </button>
           </div>
         )}
@@ -434,7 +622,13 @@ export default function BlindPoolHome() {
             mode={mode}
             shieldedBalanceBnb={shieldedBnb}
             userWallet={activeWalletLabel}
-            onBack={() => setSelectedLaunchId(null)}
+            actionPending={actionPending}
+            actionStatus={actionStatus}
+            lastTxHash={lastTxHash}
+            onBack={() => {
+              setSelectedLaunchId(null);
+              setActionStatus(null);
+            }}
             onOpenVault={() => setVaultOpen(true)}
             onPlaceBid={handlePlaceBid}
             onCloseAndLaunch={handleCloseAndLaunch}
@@ -443,123 +637,158 @@ export default function BlindPoolHome() {
           />
         ) : (
           <div className="space-y-10">
-            {/* 4-Step Strip */}
             <HowItWorksStrip />
 
             {/* Launch Directory */}
             <section className="space-y-4">
               <div className="flex flex-wrap items-end justify-between gap-3 border-b border-[#dcd9e8] pb-3">
                 <div>
-                  <h2 className="text-xl font-bold text-[#14112b]">BlindPool Launches</h2>
+                  <h2 className="text-xl font-bold text-[#14112b]">
+                    {mode === 'live' ? 'Live BSC Testnet BlindPools' : 'Interactive Demo BlindPools'}
+                  </h2>
                   <p className="text-xs text-[#57546e]">
-                    Select any pool to inspect encrypted ciphertexts, submit a blind bid, or test stealth claiming.
+                    {mode === 'live'
+                      ? 'Deployed directly on BNB Smart Chain Testnet via BlindPoolLauncherFactory + Flap Portal.'
+                      : 'Simulated pools matching our verified Solidity & Zama FHEVM contracts.'}
                   </p>
                 </div>
 
-                <div className="flex items-center gap-1 rounded-[4px] border border-[#dcd9e8] bg-white p-1 text-xs">
-                  {(['all', 'bidding', 'launched'] as const).map((key) => (
+                <div className="flex items-center gap-2">
+                  {mode === 'live' && (
                     <button
-                      key={key}
                       type="button"
-                      onClick={() => setFilter(key)}
-                      className={`rounded-[3px] px-3 py-1.5 font-semibold transition ${
-                        filter === key ? 'bg-[#261c66] text-white' : 'text-[#57546e] hover:text-[#14112b]'
-                      }`}
+                      onClick={() => void refreshLiveLaunches(walletAddress)}
+                      disabled={loadingLive}
+                      className="flex items-center gap-1.5 rounded-[4px] border border-[#dcd9e8] bg-white px-3 py-1.5 text-xs font-semibold text-[#14112b] hover:border-[#4c22b8] disabled:opacity-50"
                     >
-                      {key === 'bidding' ? 'Bidding Open' : key === 'launched' ? 'Flap Pool Live' : 'All'}
+                      <RefreshCw className={`h-3.5 w-3.5 ${loadingLive ? 'animate-spin' : ''}`} />
+                      Refresh
                     </button>
-                  ))}
+                  )}
+                  <div className="flex items-center gap-1 rounded-[4px] border border-[#dcd9e8] bg-white p-1 text-xs">
+                    {(['all', 'bidding', 'launched'] as const).map((key) => (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => setFilter(key)}
+                        className={`rounded-[3px] px-3 py-1.5 font-semibold transition ${
+                          filter === key ? 'bg-[#261c66] text-white' : 'text-[#57546e] hover:text-[#14112b]'
+                        }`}
+                      >
+                        {key === 'bidding' ? 'Bidding Open' : key === 'launched' ? 'Flap Pool Live' : 'All'}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-                {filteredLaunches.map((item) => (
-                  <div
-                    key={item.id}
-                    onClick={() => setSelectedLaunchId(item.id)}
-                    role="button"
-                    tabIndex={0}
-                    onKeyDown={(e) => e.key === 'Enter' && setSelectedLaunchId(item.id)}
-                    className="paper-card group flex cursor-pointer flex-col justify-between p-5 transition hover:border-[#4c22b8]"
+              {mode === 'live' && loadingLive && liveLaunches.length === 0 ? (
+                <div className="paper-card p-8 text-center text-sm text-[#57546e]">
+                  Loading live BlindPool launches from BNB Smart Chain Testnet...
+                </div>
+              ) : filteredLaunches.length === 0 ? (
+                <div className="paper-card p-8 text-center space-y-3">
+                  <p className="text-sm font-semibold text-[#14112b]">No pools match this filter yet.</p>
+                  <button
+                    type="button"
+                    onClick={() => setCreateOpen(true)}
+                    className="rounded-[4px] bg-[#4c22b8] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3b1a92]"
                   >
-                    <div>
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <h3 className="text-base font-bold text-[#14112b] group-hover:text-[#4c22b8] transition">
-                              {item.name}
-                            </h3>
-                            <span className="font-mono-code rounded-[3px] bg-[#f4f3f9] px-1.5 py-0.5 text-[11px] font-semibold text-[#57546e]">
-                              ${item.symbol}
-                            </span>
+                    Create the Next BlindPool Launch
+                  </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+                  {filteredLaunches.map((item) => (
+                    <div
+                      key={item.id}
+                      onClick={() => setSelectedLaunchId(item.id)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => e.key === 'Enter' && setSelectedLaunchId(item.id)}
+                      className="paper-card group flex cursor-pointer flex-col justify-between p-5 transition hover:border-[#4c22b8]"
+                    >
+                      <div>
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <h3 className="text-base font-bold text-[#14112b] transition group-hover:text-[#4c22b8]">
+                                {item.name}
+                              </h3>
+                              <span className="font-mono-code rounded-[3px] bg-[#f4f3f9] px-1.5 py-0.5 text-[11px] font-semibold text-[#57546e]">
+                                ${item.symbol}
+                              </span>
+                            </div>
+                            <p className="font-mono-code mt-0.5 text-[11px] text-[#57546e]">
+                              {shortenAddress(item.address)}
+                            </p>
                           </div>
-                          <p className="font-mono-code mt-0.5 text-[11px] text-[#57546e]">{item.address}</p>
+
+                          <span
+                            className={`rounded-[3px] border px-2 py-0.5 font-mono-code text-[10px] font-bold uppercase ${
+                              item.phase === 'BIDDING'
+                                ? 'border-[#0b6b4a]/30 bg-[#e6f4ee] text-[#0b6b4a]'
+                                : item.phase === 'LAUNCHED'
+                                  ? 'border-[#9a6110]/30 bg-[#fbf0dc] text-[#9a6110]'
+                                  : 'border-[#c8102e]/30 bg-[#fbe5e8] text-[#c8102e]'
+                            }`}
+                          >
+                            {item.phase === 'BIDDING' ? 'Open' : item.phase === 'LAUNCHED' ? 'Flap Live' : 'Refund'}
+                          </span>
                         </div>
 
-                        <span
-                          className={`rounded-[3px] border px-2 py-0.5 font-mono-code text-[10px] font-bold uppercase ${
-                            item.phase === 'BIDDING'
-                              ? 'border-[#0b6b4a]/30 bg-[#e6f4ee] text-[#0b6b4a]'
-                              : item.phase === 'LAUNCHED'
-                                ? 'border-[#9a6110]/30 bg-[#fbf0dc] text-[#9a6110]'
-                                : 'border-[#c8102e]/30 bg-[#fbe5e8] text-[#c8102e]'
-                          }`}
-                        >
-                          {item.phase === 'BIDDING' ? 'Open' : item.phase === 'LAUNCHED' ? 'Flap Live' : 'Refund'}
+                        <p className="mt-3 line-clamp-2 text-xs leading-relaxed text-[#57546e]">{item.tagline}</p>
+
+                        <div className="mt-4 grid grid-cols-2 gap-2 rounded-[4px] border border-[#efeef6] bg-[#f4f3f9] p-3 text-xs">
+                          <div>
+                            <span className="font-mono-code text-[10px] uppercase text-[#57546e]">Target LP</span>
+                            <p className="font-mono-code font-bold text-[#14112b]">{item.targetRaiseBnb} BNB</p>
+                          </div>
+                          <div>
+                            <span className="font-mono-code text-[10px] uppercase text-[#57546e]">Max / Wallet</span>
+                            <p className="font-mono-code font-bold text-[#4c22b8]">{item.maxBidPerWalletBnb} BNB</p>
+                          </div>
+                          <div>
+                            <span className="font-mono-code text-[10px] uppercase text-[#57546e]">Committed</span>
+                            {item.phase === 'BIDDING' ? (
+                              <p className="flex items-center gap-1 font-bold text-[#0b6b4a]">
+                                <Lock className="h-3 w-3" /> Sealed
+                              </p>
+                            ) : (
+                              <p className="font-mono-code font-bold text-[#0b6b4a]">
+                                {item.revealedTotalBnb?.toFixed(3)} BNB
+                              </p>
+                            )}
+                          </div>
+                          <div>
+                            <span className="font-mono-code text-[10px] uppercase text-[#57546e]">Bidders</span>
+                            <p className="font-mono-code flex items-center gap-1 font-bold text-[#14112b]">
+                              <Users className="h-3 w-3 text-[#57546e]" /> {item.bidders.length}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="mt-4 flex items-center justify-between border-t border-[#efeef6] pt-3 text-xs">
+                        <span className="flex items-center gap-1 text-[#57546e]">
+                          {item.phase === 'BIDDING' ? (
+                            <>
+                              <Clock className="h-3.5 w-3.5 text-[#4c22b8]" /> {item.endsInMinutes}m left
+                            </>
+                          ) : (
+                            <>
+                              <Flame className="h-3.5 w-3.5 text-[#9a6110]" /> Flap V2 LP Burned
+                            </>
+                          )}
+                        </span>
+                        <span className="flex items-center gap-1 font-semibold text-[#4c22b8]">
+                          Enter Room <ArrowRight className="h-3.5 w-3.5" />
                         </span>
                       </div>
-
-                      <p className="mt-3 line-clamp-2 text-xs leading-relaxed text-[#57546e]">{item.tagline}</p>
-
-                      <div className="mt-4 grid grid-cols-2 gap-2 rounded-[4px] border border-[#efeef6] bg-[#f4f3f9] p-3 text-xs">
-                        <div>
-                          <span className="font-mono-code text-[10px] uppercase text-[#57546e]">Target LP</span>
-                          <p className="font-mono-code font-bold text-[#14112b]">{item.targetRaiseBnb} BNB</p>
-                        </div>
-                        <div>
-                          <span className="font-mono-code text-[10px] uppercase text-[#57546e]">Max / Wallet</span>
-                          <p className="font-mono-code font-bold text-[#4c22b8]">{item.maxBidPerWalletBnb} BNB</p>
-                        </div>
-                        <div>
-                          <span className="font-mono-code text-[10px] uppercase text-[#57546e]">Committed</span>
-                          {item.phase === 'BIDDING' ? (
-                            <p className="flex items-center gap-1 font-bold text-[#0b6b4a]">
-                              <Lock className="h-3 w-3" /> Sealed
-                            </p>
-                          ) : (
-                            <p className="font-mono-code font-bold text-[#0b6b4a]">
-                              {item.revealedTotalBnb?.toFixed(2)} BNB
-                            </p>
-                          )}
-                        </div>
-                        <div>
-                          <span className="font-mono-code text-[10px] uppercase text-[#57546e]">Bidders</span>
-                          <p className="font-mono-code flex items-center gap-1 font-bold text-[#14112b]">
-                            <Users className="h-3 w-3 text-[#57546e]" /> {item.bidders.length}
-                          </p>
-                        </div>
-                      </div>
                     </div>
-
-                    <div className="mt-4 flex items-center justify-between border-t border-[#efeef6] pt-3 text-xs">
-                      <span className="flex items-center gap-1 text-[#57546e]">
-                        {item.phase === 'BIDDING' ? (
-                          <>
-                            <Clock className="h-3.5 w-3.5 text-[#4c22b8]" /> {item.endsInMinutes}m left
-                          </>
-                        ) : (
-                          <>
-                            <Flame className="h-3.5 w-3.5 text-[#9a6110]" /> Flap V2 LP Burned
-                          </>
-                        )}
-                      </span>
-                      <span className="flex items-center gap-1 font-semibold text-[#4c22b8]">
-                        Enter Room <ArrowRight className="h-3.5 w-3.5" />
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              )}
             </section>
           </div>
         )}
@@ -602,7 +831,14 @@ export default function BlindPoolHome() {
         </footer>
       </main>
 
-      <CreateLaunchModal open={createOpen} onClose={() => setCreateOpen(false)} onCreate={handleCreateLaunch} />
+      <CreateLaunchModal
+        open={createOpen}
+        mode={mode}
+        submitting={creatingLaunch}
+        progressText={createProgress}
+        onClose={() => setCreateOpen(false)}
+        onCreate={handleCreateLaunch}
+      />
       <VaultDrawer
         open={vaultOpen}
         onClose={() => setVaultOpen(false)}

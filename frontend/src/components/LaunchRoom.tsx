@@ -29,12 +29,15 @@ interface LaunchRoomProps {
   mode: 'demo' | 'live';
   shieldedBalanceBnb: number;
   userWallet: string;
+  actionPending?: boolean;
+  actionStatus?: string | null;
+  lastTxHash?: string | null;
   onBack: () => void;
   onOpenVault: () => void;
-  onPlaceBid: (launchId: string, amountBnb: number) => void;
-  onCloseAndLaunch: (launchId: string) => void;
-  onSettleAndClaim: (launchId: string, stealthAddress: string) => void;
-  onClaimFailedRefund: (launchId: string) => void;
+  onPlaceBid: (launchId: string, amountBnb: number) => Promise<void> | void;
+  onCloseAndLaunch: (launchId: string) => Promise<void> | void;
+  onSettleAndClaim: (launchId: string, stealthAddress: string) => Promise<void> | void;
+  onClaimFailedRefund: (launchId: string) => Promise<void> | void;
 }
 
 export function LaunchRoom({
@@ -42,6 +45,9 @@ export function LaunchRoom({
   mode,
   shieldedBalanceBnb,
   userWallet,
+  actionPending = false,
+  actionStatus = null,
+  lastTxHash = null,
   onBack,
   onOpenVault,
   onPlaceBid,
@@ -49,14 +55,16 @@ export function LaunchRoom({
   onSettleAndClaim,
   onClaimFailedRefund,
 }: LaunchRoomProps) {
-  const [bidInput, setBidInput] = useState('0.8');
+  const [bidInput, setBidInput] = useState(launch.isLiveOnchain ? '0.001' : '0.8');
   const [stealthInput, setStealthInput] = useState(() => makeShortAddress(`stealth-${launch.id}-${userWallet}`));
   const [decryptMyBid, setDecryptMyBid] = useState(true);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   const userBidder = launch.bidders.find((b) => b.isUser);
   const parsedBid = Number(bidInput) || 0;
-  const remainingCap = Math.max(0, launch.maxBidPerWalletBnb - (userBidder?.bidBnb || 0));
+  const remainingCap = launch.isLiveOnchain
+    ? launch.maxBidPerWalletBnb
+    : Math.max(0, launch.maxBidPerWalletBnb - (userBidder?.bidBnb || 0));
   const willClamp = parsedBid > remainingCap;
 
   const userFill =
@@ -80,20 +88,22 @@ export function LaunchRoom({
             : 3
           : 4;
 
-  function handleBidSubmit(e: React.FormEvent) {
+  async function handleBidSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (parsedBid <= 0) return;
-    if (parsedBid > shieldedBalanceBnb) {
+    if (parsedBid <= 0 || actionPending) return;
+    if (!launch.isLiveOnchain && parsedBid > shieldedBalanceBnb) {
       setStatusMessage('Not enough shielded cBNB in your vault. Shield more BNB first (top right).');
       return;
     }
     const effective = Math.min(parsedBid, remainingCap);
-    onPlaceBid(launch.id, parsedBid);
-    setStatusMessage(
-      effective < parsedBid
-        ? `Encrypted bid submitted. Zama FHE anti-whale cap clamped your bid to ${effective.toFixed(2)} cBNB without exposing your amount.`
-        : `Encrypted bid of ${effective.toFixed(2)} cBNB locked onchain. Only you can decrypt it.`,
-    );
+    await onPlaceBid(launch.id, parsedBid);
+    if (!launch.isLiveOnchain) {
+      setStatusMessage(
+        effective < parsedBid
+          ? `Encrypted bid submitted. Zama FHE anti-whale cap clamped your bid to ${effective.toFixed(2)} cBNB without exposing your amount.`
+          : `Encrypted bid of ${effective.toFixed(2)} cBNB locked onchain. Only you can decrypt it.`,
+      );
+    }
   }
 
   function handleClear() {
@@ -147,7 +157,19 @@ export function LaunchRoom({
         </div>
 
         <div className="font-mono-code rounded-[4px] border border-[#dcd9e8] bg-white px-3 py-2 text-xs text-[#57546e]">
-          Launcher: <span className="font-semibold text-[#14112b]">{launch.address}</span>
+          Launcher:{' '}
+          {launch.isLiveOnchain ? (
+            <a
+              href={`${BSC_TESTNET.explorerUrl}/address/${launch.address}`}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 font-semibold text-[#4c22b8] hover:underline"
+            >
+              {shortenAddress(launch.address)} <ExternalLink className="h-3 w-3" />
+            </a>
+          ) : (
+            <span className="font-semibold text-[#14112b]">{launch.address}</span>
+          )}
         </div>
       </div>
 
@@ -184,10 +206,22 @@ export function LaunchRoom({
       </div>
 
       {/* Status Banner */}
-      {statusMessage && (
-        <div className="flex items-start gap-2.5 rounded-[4px] border border-[#0b6b4a] bg-[#e6f4ee] p-3.5 text-sm text-[#0b6b4a]">
-          <Sparkles className="mt-0.5 h-4 w-4 shrink-0" />
-          <p className="font-medium">{statusMessage}</p>
+      {(actionStatus || statusMessage) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-[#0b6b4a] bg-[#e6f4ee] p-3.5 text-sm text-[#0b6b4a]">
+          <div className="flex items-start gap-2.5">
+            <Sparkles className="mt-0.5 h-4 w-4 shrink-0" />
+            <p className="font-medium">{actionStatus || statusMessage}</p>
+          </div>
+          {lastTxHash && (
+            <a
+              href={`${BSC_TESTNET.explorerUrl}/tx/${lastTxHash}`}
+              target="_blank"
+              rel="noreferrer"
+              className="font-mono-code inline-flex items-center gap-1 text-xs font-bold text-[#4c22b8] underline"
+            >
+              View on BscScan <ExternalLink className="h-3 w-3" />
+            </a>
+          )}
         </div>
       )}
 
@@ -280,12 +314,12 @@ export function LaunchRoom({
                     <input
                       id="bid-amount"
                       type="number"
-                      step="0.05"
-                      min="0.01"
+                      step={launch.isLiveOnchain ? '0.0005' : '0.05'}
+                      min="0.0001"
                       value={bidInput}
                       onChange={(e) => setBidInput(e.target.value)}
                       className="font-mono-code w-full bg-transparent text-lg font-bold text-[#14112b] outline-none"
-                      placeholder="0.50"
+                      placeholder={launch.isLiveOnchain ? '0.001' : '0.50'}
                     />
                     <span className="font-mono-code rounded-[4px] bg-[#ece8fb] px-2.5 py-1 text-xs font-bold text-[#4c22b8]">
                       cBNB
@@ -329,11 +363,17 @@ export function LaunchRoom({
                 <div className="flex flex-col gap-2.5 sm:flex-row">
                   <button
                     type="submit"
-                    disabled={remainingCap <= 0}
+                    disabled={remainingCap <= 0 || actionPending}
                     className="flex flex-1 items-center justify-center gap-2 rounded-[4px] bg-[#4c22b8] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#3b1a92] disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <Lock className="h-4 w-4" />
-                    {remainingCap <= 0 ? 'Wallet Cap Reached' : 'Encrypt & Submit Blind Bid'}
+                    {actionPending
+                      ? 'Encrypting & Submitting...'
+                      : remainingCap <= 0
+                        ? 'Wallet Cap Reached'
+                        : launch.isLiveOnchain
+                          ? 'Encrypt via Zama FHE & Submit Live Bid'
+                          : 'Encrypt & Submit Blind Bid'}
                   </button>
 
                   {mode === 'demo' && (

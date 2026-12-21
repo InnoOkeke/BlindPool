@@ -9,5 +9,17 @@
     "factory": "0x7b851ccf56ede227dafe9300f71e58a7465f8343",
     "zamaCUsdcMock": "0xbD875FBC6048461f703691793049Da082CeF9e78",
     "zamaUsdcMock": "0xf468c93b4f9c5fc72698d0674b7c5c61ced124dc"
+  },
+  "genesisLaunch": {
+    "name": "BlindPool Genesis",
+    "symbol": "BPOOL",
+    "launcherAddress": "0xa9415e56266E5C306c7E931812B349D1BA484Dcf",
+    "predictedFlapToken": "0x02aB01167a020890339426773731e01B74Ba7777",
+    "targetRaiseBnb": "0.02",
+    "maxBidPerWalletBnb": "0.015",
+    "createTx": "0x438e0b07f3c96ca51aaac0968699a7cec05dcf2d58bdcefa509622e2d23656c4",
+    "shieldTx": null,
+    "firstEncryptedBidTx": "0xb8b019a1d973163bf65e2558cde4f821fa4449a2b8114cb3b0baccd82f42dcc4",
+    "encryptedTotalHandle": "0x3c25a136fe015cb26ad9ba4e33c86d1d0998f158c7ff00000000000000610500"
   }
 }
