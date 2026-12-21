@@ -33,6 +33,15 @@ export interface BlindPoolLaunchItem {
   poolAddress: string | null;
   encryptedTotalHandle: string;
   isLiveOnchain?: boolean;
+  /** Exact Solidity enum LaunchState: 0=BIDDING, 1=REVEALING_TOTAL, 2=UNSHIELDING_LIQUIDITY, 3=LAUNCHED, 4=FAILED */
+  onchainState?: number;
+  saleDeadlineSec?: number;
+  liquidityUnshieldRequestId?: bigint;
+  userSettlementPrepared?: boolean;
+  userTokensClaimed?: boolean;
+  userFailedRefundClaimed?: boolean;
+  userEncryptedBidHandle?: string;
+  userEncryptedFilledHandle?: string;
 }
 
 export function makeFakeHandle(seed: string): string {

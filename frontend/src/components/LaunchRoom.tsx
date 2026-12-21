@@ -15,6 +15,7 @@ import {
   Wallet,
   AlertTriangle,
   ExternalLink,
+  Loader2,
 } from 'lucide-react';
 import { BSC_TESTNET } from '@/lib/contracts';
 import {
@@ -32,11 +33,16 @@ interface LaunchRoomProps {
   actionPending?: boolean;
   actionStatus?: string | null;
   lastTxHash?: string | null;
+  decryptedUserBidBnb?: number | null;
   onBack: () => void;
   onOpenVault: () => void;
   onPlaceBid: (launchId: string, amountBnb: number) => Promise<void> | void;
-  onCloseAndLaunch: (launchId: string) => Promise<void> | void;
-  onSettleAndClaim: (launchId: string, stealthAddress: string) => Promise<void> | void;
+  onDecryptMyBid: (launchId: string) => Promise<void> | void;
+  onCloseBidding: (launchId: string) => Promise<void> | void;
+  onFinalizeTotal: (launchId: string) => Promise<void> | void;
+  onExecuteFlapLaunch: (launchId: string) => Promise<void> | void;
+  onPrepareSettlement: (launchId: string) => Promise<void> | void;
+  onClaimTokens: (launchId: string, stealthAddress: string) => Promise<void> | void;
   onClaimFailedRefund: (launchId: string) => Promise<void> | void;
 }
 
@@ -48,17 +54,24 @@ export function LaunchRoom({
   actionPending = false,
   actionStatus = null,
   lastTxHash = null,
+  decryptedUserBidBnb = null,
   onBack,
   onOpenVault,
   onPlaceBid,
-  onCloseAndLaunch,
-  onSettleAndClaim,
+  onDecryptMyBid,
+  onCloseBidding,
+  onFinalizeTotal,
+  onExecuteFlapLaunch,
+  onPrepareSettlement,
+  onClaimTokens,
   onClaimFailedRefund,
 }: LaunchRoomProps) {
   const [bidInput, setBidInput] = useState(launch.isLiveOnchain ? '0.001' : '0.8');
-  const [stealthInput, setStealthInput] = useState(() => makeShortAddress(`stealth-${launch.id}-${userWallet}`));
-  const [decryptMyBid, setDecryptMyBid] = useState(true);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [stealthInput, setStealthInput] = useState(() =>
+    launch.isLiveOnchain ? '' : makeShortAddress(`stealth-${launch.id}-${userWallet}`),
+  );
+  const [decryptMyBidToggle, setDecryptMyBidToggle] = useState(true);
+  const [localMsg, setLocalMsg] = useState<string | null>(null);
 
   const userBidder = launch.bidders.find((b) => b.isUser);
   const parsedBid = Number(bidInput) || 0;
@@ -67,8 +80,14 @@ export function LaunchRoom({
     : Math.max(0, launch.maxBidPerWalletBnb - (userBidder?.bidBnb || 0));
   const willClamp = parsedBid > remainingCap;
 
+  const isDeadlineReached = launch.isLiveOnchain
+    ? Boolean(launch.saleDeadlineSec && Date.now() / 1000 >= launch.saleDeadlineSec)
+    : false;
+
+  const onchainState = launch.isLiveOnchain ? (launch.onchainState ?? 0) : null;
+
   const userFill =
-    userBidder && launch.revealedTotalBnb !== null
+    !launch.isLiveOnchain && userBidder && launch.revealedTotalBnb !== null
       ? computeProRataFill(userBidder.bidBnb, launch.targetRaiseBnb, launch.revealedTotalBnb)
       : null;
 
@@ -77,8 +96,15 @@ export function LaunchRoom({
       ? launch.revealedTotalBnb / launch.targetRaiseBnb
       : null;
 
-  const currentStep =
-    launch.phase === 'BIDDING'
+  const currentStep = launch.isLiveOnchain
+    ? onchainState === 0
+      ? 1
+      : onchainState === 1
+        ? 2
+        : onchainState === 2
+          ? 3
+          : 4
+    : launch.phase === 'BIDDING'
       ? 1
       : launch.phase === 'CLEARING'
         ? 2
@@ -92,34 +118,31 @@ export function LaunchRoom({
     e.preventDefault();
     if (parsedBid <= 0 || actionPending) return;
     if (!launch.isLiveOnchain && parsedBid > shieldedBalanceBnb) {
-      setStatusMessage('Not enough shielded cBNB in your vault. Shield more BNB first (top right).');
+      setLocalMsg('Not enough shielded cBNB in your vault. Shield more BNB first (top right).');
       return;
     }
+    setLocalMsg(null);
     const effective = Math.min(parsedBid, remainingCap);
     await onPlaceBid(launch.id, parsedBid);
     if (!launch.isLiveOnchain) {
-      setStatusMessage(
+      setLocalMsg(
         effective < parsedBid
-          ? `Encrypted bid submitted. Zama FHE anti-whale cap clamped your bid to ${effective.toFixed(2)} cBNB without exposing your amount.`
+          ? `Encrypted bid submitted. Zama FHE anti-whale cap clamped your bid to ${effective.toFixed(2)} cBNB.`
           : `Encrypted bid of ${effective.toFixed(2)} cBNB locked onchain. Only you can decrypt it.`,
       );
     }
   }
 
-  function handleClear() {
-    onCloseAndLaunch(launch.id);
-    setStatusMessage(
-      'Bidding closed. Zama KMS verified ONLY the aggregate total, unwrapped exact target BNB, and executed launchTaxTokenV2 on Flap Direct Launch Portal with LP burned.',
-    );
-  }
-
-  function handleClaim(e: React.FormEvent) {
+  async function handleClaimSubmit(e: React.FormEvent) {
     e.preventDefault();
-    const target = stealthInput.trim() || userWallet;
-    onSettleAndClaim(launch.id, target);
-    setStatusMessage(
-      `Settlement complete. Oversubscribed excess refunded privately in encrypted cBNB, and your ${launch.symbol} tokens were sent to stealth address ${target}.`,
-    );
+    if (actionPending) return;
+    const recipient = stealthInput.trim() || userWallet;
+    if (launch.isLiveOnchain && !/^0x[0-9a-fA-F]{40}$/.test(recipient)) {
+      setLocalMsg('Enter a valid 0x... EVM stealth wallet address to receive your launched tokens.');
+      return;
+    }
+    setLocalMsg(null);
+    await onClaimTokens(launch.id, recipient);
   }
 
   return (
@@ -141,7 +164,14 @@ export function LaunchRoom({
                 ${launch.symbol}
               </span>
               {launch.phase === 'BIDDING' && (
-                <span className="stamp-badge-ok px-2 py-0.5 text-[10px]">Blind Bidding Open</span>
+                <span className="stamp-badge-ok px-2 py-0.5 text-[10px]">
+                  {isDeadlineReached ? 'Window Ended · Ready to Close' : 'Blind Bidding Open'}
+                </span>
+              )}
+              {launch.phase === 'CLEARING' && (
+                <span className="rounded-[4px] border border-[#4c22b8] bg-[#ece8fb] px-2 py-0.5 font-mono-code text-[10px] font-bold uppercase text-[#4c22b8]">
+                  {onchainState === 1 ? 'Step 2: KMS Total Reveal' : 'Step 3: Launching Flap Pool'}
+                </span>
               )}
               {launch.phase === 'LAUNCHED' && (
                 <span className="stamp-badge px-2 py-0.5 text-[10px]">Flap Pool Live · LP Burned</span>
@@ -181,7 +211,7 @@ export function LaunchRoom({
           { n: 3, label: '3. Flap Pool Launch' },
           { n: 4, label: '4. Stealth Claim' },
         ].map((st) => {
-          const done = currentStep > st.n || (st.n === 4 && userBidder?.claimed);
+          const done = currentStep > st.n || (st.n === 4 && (userBidder?.claimed || launch.userTokensClaimed));
           const active = currentStep === st.n && !done;
           return (
             <div
@@ -190,7 +220,7 @@ export function LaunchRoom({
                 done
                   ? 'bg-[#e6f4ee] text-[#0b6b4a]'
                   : active
-                    ? 'bg-[#ece8fb] text-[#4c22b8] border border-[#4c22b8]/30'
+                    ? 'border border-[#4c22b8]/30 bg-[#ece8fb] text-[#4c22b8]'
                     : 'bg-[#f4f3f9] text-[#57546e]'
               }`}
             >
@@ -206,11 +236,15 @@ export function LaunchRoom({
       </div>
 
       {/* Status Banner */}
-      {(actionStatus || statusMessage) && (
+      {(actionStatus || localMsg) && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-[#0b6b4a] bg-[#e6f4ee] p-3.5 text-sm text-[#0b6b4a]">
           <div className="flex items-start gap-2.5">
-            <Sparkles className="mt-0.5 h-4 w-4 shrink-0" />
-            <p className="font-medium">{actionStatus || statusMessage}</p>
+            {actionPending ? (
+              <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin" />
+            ) : (
+              <Sparkles className="mt-0.5 h-4 w-4 shrink-0" />
+            )}
+            <p className="font-medium">{actionStatus || localMsg}</p>
           </div>
           {lastTxHash && (
             <a
@@ -259,7 +293,7 @@ export function LaunchRoom({
               <p className="font-mono-code text-[10px] font-semibold uppercase tracking-wider text-[#57546e]">
                 Committed
               </p>
-              {launch.phase === 'BIDDING' ? (
+              {launch.revealedTotalBnb === null ? (
                 <>
                   <p className="mt-1 flex items-center gap-1 text-lg font-bold text-[#0b6b4a]">
                     <Lock className="h-4 w-4" />
@@ -270,7 +304,7 @@ export function LaunchRoom({
               ) : (
                 <>
                   <p className="font-mono-code mt-1 text-lg font-bold text-[#0b6b4a]">
-                    {launch.revealedTotalBnb?.toFixed(2)} BNB
+                    {launch.revealedTotalBnb.toFixed(4)} BNB
                   </p>
                   <p className="text-[11px] text-[#57546e]">
                     {oversubMultiple ? `${oversubMultiple.toFixed(2)}x subscribed` : 'KMS verified'}
@@ -285,113 +319,185 @@ export function LaunchRoom({
             <div className="paper-card-strong p-6">
               <div className="flex items-start justify-between gap-2 border-b border-[#efeef6] pb-4">
                 <div>
-                  <h2 className="text-lg font-bold text-[#14112b]">Place an Encrypted Blind Bid</h2>
+                  <h2 className="text-lg font-bold text-[#14112b]">
+                    {isDeadlineReached ? 'Bidding Window Ended — Ready to Clear' : 'Place an Encrypted Blind Bid'}
+                  </h2>
                   <p className="mt-0.5 text-xs text-[#57546e]">
-                    Encrypted with Zama FHE before hitting BNB Chain. Snipers and whales see zero amounts.
+                    {isDeadlineReached
+                      ? 'Anyone can now close the window to trigger Zama KMS verification of the aggregate total.'
+                      : 'Encrypted with Zama FHE before hitting BNB Chain. Snipers and whales see zero amounts.'}
                   </p>
                 </div>
                 <div className="flex items-center gap-1.5 rounded-[4px] border border-[#dcd9e8] bg-[#f4f3f9] px-2.5 py-1 font-mono-code text-xs font-semibold text-[#14112b]">
                   <Clock className="h-3.5 w-3.5 text-[#4c22b8]" />
-                  <span>{launch.endsInMinutes}m left</span>
+                  <span>{isDeadlineReached ? 'Ended' : `${launch.endsInMinutes}m left`}</span>
                 </div>
               </div>
 
-              <form onSubmit={handleBidSubmit} className="mt-5 space-y-4">
-                <div>
-                  <div className="mb-1.5 flex items-center justify-between text-xs">
-                    <label htmlFor="bid-amount" className="font-semibold text-[#14112b]">
-                      Bid Amount (cBNB)
-                    </label>
-                    <button
-                      type="button"
-                      onClick={onOpenVault}
-                      className="font-semibold text-[#4c22b8] hover:underline"
-                    >
-                      Vault: {shieldedBalanceBnb.toFixed(2)} cBNB (+ Shield more)
-                    </button>
-                  </div>
-                  <div className="flex items-center gap-2 rounded-[4px] border border-[#14112b] bg-white px-3.5 py-2.5 focus-within:border-[#4c22b8]">
-                    <input
-                      id="bid-amount"
-                      type="number"
-                      step={launch.isLiveOnchain ? '0.0005' : '0.05'}
-                      min="0.0001"
-                      value={bidInput}
-                      onChange={(e) => setBidInput(e.target.value)}
-                      className="font-mono-code w-full bg-transparent text-lg font-bold text-[#14112b] outline-none"
-                      placeholder={launch.isLiveOnchain ? '0.001' : '0.50'}
-                    />
-                    <span className="font-mono-code rounded-[4px] bg-[#ece8fb] px-2.5 py-1 text-xs font-bold text-[#4c22b8]">
-                      cBNB
-                    </span>
-                  </div>
-                  {willClamp && remainingCap > 0 && (
-                    <p className="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-[#9a6110]">
-                      <AlertTriangle className="h-3.5 w-3.5" />
-                      Above per-wallet cap — FHE will homomorphically clamp your bid to {remainingCap.toFixed(2)} cBNB.
-                    </p>
-                  )}
-                </div>
-
-                {/* Settlement Rules Table */}
-                <div className="rounded-[4px] border border-[#dcd9e8] bg-[#f4f3f9] p-3.5 text-xs space-y-2">
-                  <div className="flex justify-between gap-2">
-                    <span className="text-[#57546e]">Liquidity Destination</span>
-                    <a
-                      href={`${BSC_TESTNET.explorerUrl}/address/${BSC_TESTNET.flapPortal}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="font-mono-code flex items-center gap-1 font-semibold text-[#4c22b8] hover:underline"
-                    >
-                      Flap Pool Launch ({shortenAddress(BSC_TESTNET.flapPortal)}) <ExternalLink className="h-3 w-3" />
-                    </a>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <span className="text-[#57546e]">Token Supply Split</span>
-                    <span className="font-semibold text-[#14112b]">50% Flap V2 Pool (LP Burned) · 50% Bidders</span>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <span className="text-[#57546e]">If Oversubscribed</span>
-                    <span className="font-semibold text-[#0b6b4a]">Fair pro-rata fill + private cBNB refund</span>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <span className="text-[#57546e]">If Target Missed</span>
-                    <span className="font-semibold text-[#14112b]">100% private cBNB refund (bid stays hidden)</span>
-                  </div>
-                </div>
-
-                <div className="flex flex-col gap-2.5 sm:flex-row">
+              {isDeadlineReached && launch.isLiveOnchain ? (
+                <div className="mt-5 space-y-4">
+                  <p className="text-xs leading-relaxed text-[#57546e]">
+                    Calling <span className="font-mono-code font-semibold text-[#14112b]">closeBidding()</span> marks{' '}
+                    <strong>only the aggregate pool total</strong> publicly decryptable on Zama KMS. Individual bids
+                    remain encrypted.
+                  </p>
                   <button
-                    type="submit"
-                    disabled={remainingCap <= 0 || actionPending}
-                    className="flex flex-1 items-center justify-center gap-2 rounded-[4px] bg-[#4c22b8] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#3b1a92] disabled:cursor-not-allowed disabled:opacity-50"
+                    type="button"
+                    disabled={actionPending}
+                    onClick={() => void onCloseBidding(launch.id)}
+                    className="flex w-full items-center justify-center gap-2 rounded-[4px] bg-[#4c22b8] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#3b1a92] disabled:opacity-50"
                   >
-                    <Lock className="h-4 w-4" />
-                    {actionPending
-                      ? 'Encrypting & Submitting...'
-                      : remainingCap <= 0
-                        ? 'Wallet Cap Reached'
-                        : launch.isLiveOnchain
-                          ? 'Encrypt via Zama FHE & Submit Live Bid'
-                          : 'Encrypt & Submit Blind Bid'}
+                    {actionPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Flame className="h-4 w-4" />}
+                    {actionPending ? 'Closing on BSC Testnet...' : 'Step 1: Close Bidding & Request KMS Reveal'}
                   </button>
-
-                  {mode === 'demo' && (
-                    <button
-                      type="button"
-                      onClick={handleClear}
-                      className="flex items-center justify-center gap-2 rounded-[4px] border border-[#14112b] bg-white px-4 py-3 text-xs font-semibold text-[#14112b] transition hover:bg-[#f4f3f9]"
-                    >
-                      <Flame className="h-4 w-4 text-[#c8102e]" />
-                      Close Window &amp; Launch Flap Pool
-                    </button>
-                  )}
                 </div>
-              </form>
+              ) : (
+                <form onSubmit={handleBidSubmit} className="mt-5 space-y-4">
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between text-xs">
+                      <label htmlFor="bid-amount" className="font-semibold text-[#14112b]">
+                        Bid Amount (cBNB)
+                      </label>
+                      <button
+                        type="button"
+                        onClick={onOpenVault}
+                        className="font-semibold text-[#4c22b8] hover:underline"
+                      >
+                        {launch.isLiveOnchain
+                          ? 'Open Shielded Vault (Shield tBNB → cBNB first)'
+                          : `Vault: ${shieldedBalanceBnb.toFixed(2)} cBNB (+ Shield more)`}
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-2 rounded-[4px] border border-[#14112b] bg-white px-3.5 py-2.5 focus-within:border-[#4c22b8]">
+                      <input
+                        id="bid-amount"
+                        type="number"
+                        step={launch.isLiveOnchain ? '0.0005' : '0.05'}
+                        min="0.0001"
+                        value={bidInput}
+                        onChange={(e) => setBidInput(e.target.value)}
+                        className="font-mono-code w-full bg-transparent text-lg font-bold text-[#14112b] outline-none"
+                        placeholder={launch.isLiveOnchain ? '0.001' : '0.50'}
+                      />
+                      <span className="font-mono-code rounded-[4px] bg-[#ece8fb] px-2.5 py-1 text-xs font-bold text-[#4c22b8]">
+                        cBNB
+                      </span>
+                    </div>
+                    {willClamp && remainingCap > 0 && (
+                      <p className="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-[#9a6110]">
+                        <AlertTriangle className="h-3.5 w-3.5" />
+                        Above per-wallet cap — FHE will homomorphically clamp your bid to {remainingCap} cBNB.
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Settlement Rules Table */}
+                  <div className="space-y-2 rounded-[4px] border border-[#dcd9e8] bg-[#f4f3f9] p-3.5 text-xs">
+                    <div className="flex justify-between gap-2">
+                      <span className="text-[#57546e]">Liquidity Destination</span>
+                      <a
+                        href={`${BSC_TESTNET.explorerUrl}/address/${BSC_TESTNET.flapPortal}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="font-mono-code flex items-center gap-1 font-semibold text-[#4c22b8] hover:underline"
+                      >
+                        Flap Pool Launch ({shortenAddress(BSC_TESTNET.flapPortal)}) <ExternalLink className="h-3 w-3" />
+                      </a>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-[#57546e]">Token Supply Split</span>
+                      <span className="font-semibold text-[#14112b]">50% Flap V2 Pool (LP Burned) · 50% Bidders</span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-[#57546e]">If Oversubscribed</span>
+                      <span className="font-semibold text-[#0b6b4a]">Fair pro-rata fill + private cBNB refund</span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-[#57546e]">If Target Missed</span>
+                      <span className="font-semibold text-[#14112b]">100% private cBNB refund (bid stays hidden)</span>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col gap-2.5 sm:flex-row">
+                    <button
+                      type="submit"
+                      disabled={remainingCap <= 0 || actionPending}
+                      className="flex flex-1 items-center justify-center gap-2 rounded-[4px] bg-[#4c22b8] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#3b1a92] disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {actionPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Lock className="h-4 w-4" />}
+                      {actionPending
+                        ? 'Encrypting & Submitting...'
+                        : remainingCap <= 0
+                          ? 'Wallet Cap Reached'
+                          : launch.isLiveOnchain
+                            ? 'Encrypt via Zama FHE & Submit Live Bid'
+                            : 'Encrypt & Submit Blind Bid'}
+                    </button>
+
+                    {mode === 'demo' && (
+                      <button
+                        type="button"
+                        onClick={() => void onCloseBidding(launch.id)}
+                        className="flex items-center justify-center gap-2 rounded-[4px] border border-[#14112b] bg-white px-4 py-3 text-xs font-semibold text-[#14112b] transition hover:bg-[#f4f3f9]"
+                      >
+                        <Flame className="h-4 w-4 text-[#c8102e]" />
+                        Close Window &amp; Launch Flap Pool
+                      </button>
+                    )}
+                  </div>
+                </form>
+              )}
             </div>
           )}
 
-          {/* PHASE 3 & 4: LAUNCHED */}
+          {/* PHASE 2 & 3 (LIVE ONCHAIN CLEARING / UNSHIELDING) */}
+          {launch.phase === 'CLEARING' && launch.isLiveOnchain && (
+            <div className="paper-card-strong p-6 space-y-4">
+              {onchainState === 1 ? (
+                <>
+                  <h2 className="text-lg font-bold text-[#14112b]">Step 2: Verify Aggregate Total with Zama KMS</h2>
+                  <p className="text-xs leading-relaxed text-[#57546e]">
+                    Bidding is closed and the encrypted pool total handle has been marked publicly decryptable. Click
+                    below to fetch the cryptographic decryption proof from Zama&apos;s BSC Testnet KMS and call{' '}
+                    <span className="font-mono-code font-semibold text-[#14112b]">finalizeTotalAndPrepareLaunch()</span>.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={actionPending}
+                    onClick={() => void onFinalizeTotal(launch.id)}
+                    className="flex w-full items-center justify-center gap-2 rounded-[4px] bg-[#4c22b8] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#3b1a92] disabled:opacity-50"
+                  >
+                    {actionPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Shield className="h-4 w-4" />}
+                    {actionPending ? 'Verifying with Zama KMS...' : 'Fetch KMS Proof & Finalize Clearing Total'}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <h2 className="text-lg font-bold text-[#14112b]">
+                    Step 3: Unshield Exact Target &amp; Launch Flap V2 Pool
+                  </h2>
+                  <p className="text-xs leading-relaxed text-[#57546e]">
+                    Target raise reached ({launch.revealedTotalBnb?.toFixed(4)} BNB committed vs{' '}
+                    {launch.targetRaiseBnb} BNB target). Click below to fetch the Zama KMS unshield proof for exact{' '}
+                    {launch.targetRaiseBnb} BNB and atomically execute{' '}
+                    <span className="font-mono-code font-semibold text-[#14112b]">IPortal.launchTaxTokenV2()</span> on
+                    Flap Direct Launch Portal.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={actionPending}
+                    onClick={() => void onExecuteFlapLaunch(launch.id)}
+                    className="flex w-full items-center justify-center gap-2 rounded-[4px] bg-[#0b6b4a] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#08543a] disabled:opacity-50"
+                  >
+                    {actionPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Flame className="h-4 w-4" />}
+                    {actionPending ? 'Launching Flap V2 Pool...' : 'Execute Live Flap Pool Launch (Burns LP)'}
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+
+          {/* PHASE 4: LAUNCHED */}
           {launch.phase === 'LAUNCHED' && (
             <div className="paper-card-strong p-6 space-y-5">
               <div className="flex items-start justify-between gap-3 border-b border-[#efeef6] pb-4">
@@ -408,24 +514,118 @@ export function LaunchRoom({
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                 <div className="rounded-[4px] border border-[#dcd9e8] bg-[#f4f3f9] p-3">
                   <p className="text-[11px] font-semibold uppercase tracking-wider text-[#57546e]">Launched Token</p>
-                  <p className="font-mono-code mt-1 text-xs font-bold text-[#14112b]">{launch.tokenAddress}</p>
+                  {launch.isLiveOnchain && launch.tokenAddress ? (
+                    <a
+                      href={`${BSC_TESTNET.explorerUrl}/address/${launch.tokenAddress}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="font-mono-code mt-1 inline-flex items-center gap-1 text-xs font-bold text-[#4c22b8] underline"
+                    >
+                      {shortenAddress(launch.tokenAddress)} <ExternalLink className="h-3 w-3" />
+                    </a>
+                  ) : (
+                    <p className="font-mono-code mt-1 text-xs font-bold text-[#14112b]">{launch.tokenAddress}</p>
+                  )}
                 </div>
                 <div className="rounded-[4px] border border-[#dcd9e8] bg-[#f4f3f9] p-3">
                   <p className="text-[11px] font-semibold uppercase tracking-wider text-[#57546e]">Flap V2 Pool</p>
-                  <p className="font-mono-code mt-1 text-xs font-bold text-[#14112b]">{launch.poolAddress}</p>
+                  {launch.isLiveOnchain && launch.poolAddress ? (
+                    <a
+                      href={`${BSC_TESTNET.explorerUrl}/address/${launch.poolAddress}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="font-mono-code mt-1 inline-flex items-center gap-1 text-xs font-bold text-[#4c22b8] underline"
+                    >
+                      {shortenAddress(launch.poolAddress)} <ExternalLink className="h-3 w-3" />
+                    </a>
+                  ) : (
+                    <p className="font-mono-code mt-1 text-xs font-bold text-[#14112b]">{launch.poolAddress}</p>
+                  )}
                 </div>
               </div>
 
-              {userBidder && userFill ? (
+              {/* LIVE ONCHAIN SETTLEMENT & STEALTH CLAIM */}
+              {launch.isLiveOnchain ? (
+                userBidder ? (
+                  launch.userTokensClaimed ? (
+                    <div className="rounded-[4px] border border-[#0b6b4a] bg-[#e6f4ee] p-4 text-xs font-semibold text-[#0b6b4a]">
+                      Stealth claim completed! Your {launch.symbol} tokens were delivered to your chosen stealth wallet
+                      and any excess cBNB was refunded privately.
+                    </div>
+                  ) : !launch.userSettlementPrepared ? (
+                    <div className="space-y-3 rounded-[4px] border border-[#dcd9e8] bg-[#f4f3f9] p-4">
+                      <h3 className="text-sm font-bold text-[#14112b]">
+                        Step 1: Compute Fair Fill &amp; Refund Excess Privately
+                      </h3>
+                      <p className="text-xs text-[#57546e]">
+                        Runs homomorphic pro-rata math onchain in <span className="font-mono-code">euint128</span>,
+                        immediately refunds any oversubscribed excess in encrypted cBNB, and prepares your filled share
+                        for stealth claiming.
+                      </p>
+                      <button
+                        type="button"
+                        disabled={actionPending}
+                        onClick={() => void onPrepareSettlement(launch.id)}
+                        className="flex w-full items-center justify-center gap-2 rounded-[4px] bg-[#0b6b4a] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#08543a] disabled:opacity-50"
+                      >
+                        {actionPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Lock className="h-4 w-4" />}
+                        {actionPending ? 'Preparing Settlement...' : 'Prepare Settlement & Private cBNB Refund'}
+                      </button>
+                    </div>
+                  ) : (
+                    <form
+                      onSubmit={handleClaimSubmit}
+                      className="space-y-4 rounded-[4px] border border-[#dcd9e8] bg-[#f4f3f9] p-4"
+                    >
+                      <h3 className="text-sm font-bold text-[#14112b]">
+                        Step 2: Claim {launch.symbol} to Any Fresh Stealth Wallet
+                      </h3>
+                      <div>
+                        <label
+                          htmlFor="stealth-addr"
+                          className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-[#14112b]"
+                        >
+                          <Wallet className="h-3.5 w-3.5 text-[#4c22b8]" />
+                          Stealth Recipient Wallet (0x... address)
+                        </label>
+                        <input
+                          id="stealth-addr"
+                          type="text"
+                          required
+                          placeholder="0x... (paste any fresh wallet to break copy-trading)"
+                          value={stealthInput}
+                          onChange={(e) => setStealthInput(e.target.value)}
+                          className="font-mono-code w-full rounded-[4px] border border-[#14112b] bg-white px-3.5 py-2.5 text-xs text-[#14112b] outline-none focus:border-[#4c22b8]"
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        disabled={actionPending}
+                        className="flex w-full items-center justify-center gap-2 rounded-[4px] bg-[#4c22b8] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#3b1a92] disabled:opacity-50"
+                      >
+                        {actionPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Shield className="h-4 w-4" />}
+                        {actionPending ? 'Verifying KMS Proof & Claiming...' : 'Fetch KMS Proof & Claim to Stealth Wallet'}
+                      </button>
+                    </form>
+                  )
+                ) : (
+                  <div className="rounded-[4px] border border-[#dcd9e8] bg-[#f4f3f9] p-4 text-xs text-[#57546e]">
+                    Connect the wallet that bid in this pool to settle and stealth-claim tokens.
+                  </div>
+                )
+              ) : userBidder && userFill ? (
                 userBidder.claimed ? (
-                  <div className="rounded-[4px] border border-[#0b6b4a] bg-[#e6f4ee] p-4 space-y-2">
+                  <div className="space-y-2 rounded-[4px] border border-[#0b6b4a] bg-[#e6f4ee] p-4">
                     <div className="flex items-center gap-2 text-sm font-bold text-[#0b6b4a]">
                       <CheckCircle2 className="h-4 w-4" />
                       Stealth Claim &amp; Private Refund Completed
                     </div>
                     <p className="text-xs text-[#14112b]">
-                      <strong>{userBidder.tokensReceived?.toLocaleString()} {launch.symbol}</strong> delivered to stealth
-                      wallet <span className="font-mono-code font-semibold text-[#4c22b8]">{userBidder.stealthWallet}</span>.
+                      <strong>
+                        {userBidder.tokensReceived?.toLocaleString()} {launch.symbol}
+                      </strong>{' '}
+                      delivered to stealth wallet{' '}
+                      <span className="font-mono-code font-semibold text-[#4c22b8]">{userBidder.stealthWallet}</span>.
                       Your main bidding wallet holds <strong>0 {launch.symbol}</strong>.
                     </p>
                     <p className="text-xs text-[#14112b]">
@@ -434,7 +634,10 @@ export function LaunchRoom({
                     </p>
                   </div>
                 ) : (
-                  <form onSubmit={handleClaim} className="space-y-4 rounded-[4px] border border-[#dcd9e8] bg-[#f4f3f9] p-4">
+                  <form
+                    onSubmit={handleClaimSubmit}
+                    className="space-y-4 rounded-[4px] border border-[#dcd9e8] bg-[#f4f3f9] p-4"
+                  >
                     <h3 className="text-sm font-bold text-[#14112b]">Your Private Settlement</h3>
                     <div className="grid grid-cols-3 gap-2 text-center">
                       <div className="rounded-[4px] border border-[#dcd9e8] bg-white p-2.5">
@@ -498,23 +701,22 @@ export function LaunchRoom({
             <div className="paper-card-strong border-[#c8102e] p-6 space-y-4">
               <h2 className="text-lg font-bold text-[#c8102e]">Target Missed — 100% Private Refund</h2>
               <p className="text-xs leading-relaxed text-[#57546e]">
-                Total committed ({launch.revealedTotalBnb?.toFixed(2)} BNB) was below the {launch.targetRaiseBnb} BNB
-                target. No pool was launched and{' '}
+                Total committed ({launch.revealedTotalBnb?.toFixed(4) ?? '0'} BNB) was below the{' '}
+                {launch.targetRaiseBnb} BNB target. No pool was launched and{' '}
                 <strong className="text-[#14112b]">no individual bid was ever decrypted</strong>.
               </p>
-              {userBidder && !userBidder.claimed && (
+              {userBidder && !userBidder.claimed && !launch.userFailedRefundClaimed && (
                 <button
                   type="button"
-                  onClick={() => {
-                    onClaimFailedRefund(launch.id);
-                    setStatusMessage('100% of your encrypted cBNB was returned privately without revealing your bid.');
-                  }}
-                  className="rounded-[4px] bg-[#0b6b4a] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[#08543a]"
+                  disabled={actionPending}
+                  onClick={() => void onClaimFailedRefund(launch.id)}
+                  className="flex items-center gap-2 rounded-[4px] bg-[#0b6b4a] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[#08543a] disabled:opacity-50"
                 >
-                  Reclaim Encrypted {userBidder.bidBnb.toFixed(2)} cBNB Privately
+                  {actionPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Lock className="h-4 w-4" />}
+                  {actionPending ? 'Refunding Privately...' : 'Reclaim 100% Encrypted cBNB Privately'}
                 </button>
               )}
-              {userBidder?.claimed && (
+              {(userBidder?.claimed || launch.userFailedRefundClaimed) && (
                 <p className="text-xs font-semibold text-[#0b6b4a]">Encrypted cBNB refund credited to your vault.</p>
               )}
             </div>
@@ -536,7 +738,7 @@ export function LaunchRoom({
             </p>
 
             {/* Public BscScan View */}
-            <div className="rounded-[4px] border border-[#dcd9e8] bg-[#f4f3f9] p-3.5 space-y-2">
+            <div className="space-y-2 rounded-[4px] border border-[#dcd9e8] bg-[#f4f3f9] p-3.5">
               <div className="flex items-center gap-1.5 font-mono-code text-[10px] font-bold uppercase tracking-wider text-[#57546e]">
                 <Eye className="h-3.5 w-3.5 text-[#9a6110]" />
                 Public Onchain State (BscScan / Bots)
@@ -551,7 +753,7 @@ export function LaunchRoom({
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[#57546e]">Revealed Aggregate</span>
                   <span className="font-mono-code text-[11px] font-semibold text-[#14112b]">
-                    {launch.phase === 'BIDDING' ? '0 (Locked)' : `${launch.revealedTotalBnb?.toFixed(2)} BNB`}
+                    {launch.revealedTotalBnb === null ? '0 (Locked)' : `${launch.revealedTotalBnb.toFixed(4)} BNB`}
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
@@ -574,11 +776,28 @@ export function LaunchRoom({
                 {userBidder && (
                   <button
                     type="button"
-                    onClick={() => setDecryptMyBid((v) => !v)}
-                    className="flex items-center gap-1 text-[11px] font-semibold text-[#4c22b8] hover:underline"
+                    disabled={actionPending}
+                    onClick={() => {
+                      if (launch.isLiveOnchain) {
+                        void onDecryptMyBid(launch.id);
+                      } else {
+                        setDecryptMyBidToggle((v) => !v);
+                      }
+                    }}
+                    className="flex items-center gap-1 text-[11px] font-semibold text-[#4c22b8] hover:underline disabled:opacity-50"
                   >
-                    {decryptMyBid ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
-                    {decryptMyBid ? 'Hide My Bid' : 'Decrypt My Bid'}
+                    {!launch.isLiveOnchain && decryptMyBidToggle ? (
+                      <EyeOff className="h-3 w-3" />
+                    ) : (
+                      <Eye className="h-3 w-3" />
+                    )}
+                    {launch.isLiveOnchain
+                      ? decryptedUserBidBnb !== null
+                        ? `My Bid: ${decryptedUserBidBnb.toFixed(4)} cBNB`
+                        : 'Decrypt My Bid (Zama Permit)'
+                      : decryptMyBidToggle
+                        ? 'Hide My Bid'
+                        : 'Decrypt My Bid'}
                   </button>
                 )}
               </div>
@@ -589,41 +808,43 @@ export function LaunchRoom({
                     No blind bids submitted yet. Submit the first encrypted bid on the left.
                   </div>
                 ) : (
-                  launch.bidders.map((b) => (
-                    <div
-                      key={b.id}
-                      className={`flex items-center justify-between px-3 py-2.5 text-xs ${
-                        b.isUser ? 'bg-[#ece8fb]/50' : 'bg-white'
-                      }`}
-                    >
-                      <div>
-                        <p className="font-semibold text-[#14112b]">
-                          {b.isUser ? 'You' : b.label}
-                          {b.claimed && b.stealthWallet && (
-                            <span className="ml-1.5 rounded-[3px] bg-[#ece8fb] px-1.5 py-0.5 text-[10px] font-semibold text-[#4c22b8]">
-                              Stealth Claimed
+                  launch.bidders.map((b) => {
+                    const showClear = b.isUser && (launch.isLiveOnchain ? decryptedUserBidBnb !== null : decryptMyBidToggle);
+                    const displayAmount = launch.isLiveOnchain ? (decryptedUserBidBnb ?? 0) : b.bidBnb;
+                    return (
+                      <div
+                        key={b.id}
+                        className={`flex items-center justify-between px-3 py-2.5 text-xs ${
+                          b.isUser ? 'bg-[#ece8fb]/50' : 'bg-white'
+                        }`}
+                      >
+                        <div>
+                          <p className="font-semibold text-[#14112b]">
+                            {b.isUser ? 'You' : b.label}
+                            {b.claimed && b.stealthWallet && (
+                              <span className="ml-1.5 rounded-[3px] bg-[#ece8fb] px-1.5 py-0.5 text-[10px] font-semibold text-[#4c22b8]">
+                                Stealth Claimed
+                              </span>
+                            )}
+                          </p>
+                          <p className="font-mono-code text-[11px] text-[#57546e]">{b.wallet}</p>
+                        </div>
+                        <div className="text-right">
+                          {showClear ? (
+                            <span className="font-mono-code font-bold text-[#0b6b4a]">
+                              {displayAmount.toFixed(4)} cBNB
+                            </span>
+                          ) : (
+                            <span className="font-mono-code flex items-center justify-end gap-1 text-[11px] text-[#57546e]">
+                              <Lock className="h-3 w-3 text-[#0b6b4a]" />
+                              {b.ciphertextHandle.slice(0, 12)}…
                             </span>
                           )}
-                        </p>
-                        <p className="font-mono-code text-[11px] text-[#57546e]">{b.wallet}</p>
+                          <p className="text-[10px] text-[#57546e]">{showClear ? 'userDecrypt' : 'Ciphertext only'}</p>
+                        </div>
                       </div>
-                      <div className="text-right">
-                        {b.isUser && decryptMyBid ? (
-                          <span className="font-mono-code font-bold text-[#0b6b4a]">
-                            {b.bidBnb.toFixed(2)} cBNB
-                          </span>
-                        ) : (
-                          <span className="font-mono-code flex items-center justify-end gap-1 text-[11px] text-[#57546e]">
-                            <Lock className="h-3 w-3 text-[#0b6b4a]" />
-                            {b.ciphertextHandle.slice(0, 12)}…
-                          </span>
-                        )}
-                        <p className="text-[10px] text-[#57546e]">
-                          {b.isUser && decryptMyBid ? 'userDecrypt' : 'Ciphertext only'}
-                        </p>
-                      </div>
-                    </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
             </div>

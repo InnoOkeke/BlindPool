@@ -32,13 +32,13 @@ export function CreateLaunchModal({
   const [tagline, setTagline] = useState('');
   const [targetRaiseBnb, setTargetRaiseBnb] = useState('0.02');
   const [maxBidPerWalletBnb, setMaxBidPerWalletBnb] = useState('0.015');
-  const [durationMinutes, setDurationMinutes] = useState('60');
+  const [durationMinutes, setDurationMinutes] = useState('10');
 
   if (!open) return null;
 
   const targetNum = Math.max(0.005, Number(targetRaiseBnb) || 0.02);
   const capNum = Math.min(targetNum, Math.max(0.001, Number(maxBidPerWalletBnb) || 0.01));
-  const durNum = Math.max(5, Number(durationMinutes) || 60);
+  const durNum = Math.max(2, Number(durationMinutes) || 10);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -149,7 +149,7 @@ export function CreateLaunchModal({
               <label className="mb-1 block text-xs font-semibold text-[#14112b]">Window (Min)</label>
               <input
                 type="number"
-                min="5"
+                min="2"
                 value={durationMinutes}
                 onChange={(e) => setDurationMinutes(e.target.value)}
                 className="font-mono-code w-full rounded-[4px] border border-[#dcd9e8] bg-white px-3 py-2 text-sm text-[#14112b] outline-none focus:border-[#4c22b8]"

@@ -75,6 +75,20 @@ export const CBNB_ABI = [
   },
   {
     type: 'function',
+    name: 'nextUnshieldRequestId',
+    stateMutability: 'view',
+    inputs: [],
+    outputs: [{ type: 'uint256' }],
+  },
+  {
+    type: 'function',
+    name: 'getUnshieldHandle',
+    stateMutability: 'view',
+    inputs: [{ name: 'requestId', type: 'uint256' }],
+    outputs: [{ type: 'bytes32' }],
+  },
+  {
+    type: 'function',
     name: 'finalizeUnshield',
     stateMutability: 'nonpayable',
     inputs: [
@@ -156,6 +170,7 @@ export const LAUNCHER_ABI = [
   { type: 'function', name: 'revealedTotalUnits', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint64' }] },
   { type: 'function', name: 'token', stateMutability: 'view', inputs: [], outputs: [{ type: 'address' }] },
   { type: 'function', name: 'pool', stateMutability: 'view', inputs: [], outputs: [{ type: 'address' }] },
+  { type: 'function', name: 'liquidityUnshieldRequestId', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] },
   { type: 'function', name: 'getEncryptedTotalCommitted', stateMutability: 'view', inputs: [], outputs: [{ type: 'bytes32' }] },
   {
     type: 'function',
@@ -166,7 +181,35 @@ export const LAUNCHER_ABI = [
   },
   {
     type: 'function',
+    name: 'getEncryptedFilledUnits',
+    stateMutability: 'view',
+    inputs: [{ name: 'bidder', type: 'address' }],
+    outputs: [{ type: 'bytes32' }],
+  },
+  {
+    type: 'function',
     name: 'hasBid',
+    stateMutability: 'view',
+    inputs: [{ name: 'bidder', type: 'address' }],
+    outputs: [{ type: 'bool' }],
+  },
+  {
+    type: 'function',
+    name: 'settlementPrepared',
+    stateMutability: 'view',
+    inputs: [{ name: 'bidder', type: 'address' }],
+    outputs: [{ type: 'bool' }],
+  },
+  {
+    type: 'function',
+    name: 'tokensClaimed',
+    stateMutability: 'view',
+    inputs: [{ name: 'bidder', type: 'address' }],
+    outputs: [{ type: 'bool' }],
+  },
+  {
+    type: 'function',
+    name: 'failedRefundClaimed',
     stateMutability: 'view',
     inputs: [{ name: 'bidder', type: 'address' }],
     outputs: [{ type: 'bool' }],
@@ -182,6 +225,26 @@ export const LAUNCHER_ABI = [
     outputs: [],
   },
   { type: 'function', name: 'closeBidding', stateMutability: 'nonpayable', inputs: [], outputs: [] },
+  {
+    type: 'function',
+    name: 'finalizeTotalAndPrepareLaunch',
+    stateMutability: 'nonpayable',
+    inputs: [
+      { name: 'clearTotalUnits', type: 'uint64' },
+      { name: 'decryptionProof', type: 'bytes' },
+    ],
+    outputs: [],
+  },
+  {
+    type: 'function',
+    name: 'executeFlapLaunch',
+    stateMutability: 'nonpayable',
+    inputs: [
+      { name: 'clearUnshieldedUnits', type: 'uint64' },
+      { name: 'unshieldProof', type: 'bytes' },
+    ],
+    outputs: [],
+  },
   { type: 'function', name: 'prepareMySettlement', stateMutability: 'nonpayable', inputs: [], outputs: [] },
   {
     type: 'function',

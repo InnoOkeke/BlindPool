@@ -11,7 +11,7 @@ function mapOnchainState(stateNum: number): LaunchPhase {
 }
 
 /**
- * Reads all live BlindPool launches directly from BlindPoolLauncherFactory on BSC Testnet (Chain 97).
+ * Reads all live BlindPool launches and per-user settlement state from BSC Testnet (Chain 97).
  */
 export async function fetchLiveBscTestnetLaunches(connectedWallet?: Address | null): Promise<BlindPoolLaunchItem[]> {
   const count = await bscTestnetPublicClient.readContract({
@@ -46,6 +46,7 @@ export async function fetchLiveBscTestnetLaunches(connectedWallet?: Address | nu
         token,
         pool,
         encryptedTotalHandle,
+        liquidityUnshieldRequestId,
       ] = await Promise.all([
         bscTestnetPublicClient.readContract({ address: addr, abi: LAUNCHER_ABI, functionName: 'name' }),
         bscTestnetPublicClient.readContract({ address: addr, abi: LAUNCHER_ABI, functionName: 'symbol' }),
@@ -67,33 +68,77 @@ export async function fetchLiveBscTestnetLaunches(connectedWallet?: Address | nu
           abi: LAUNCHER_ABI,
           functionName: 'getEncryptedTotalCommitted',
         }),
+        bscTestnetPublicClient.readContract({
+          address: addr,
+          abi: LAUNCHER_ABI,
+          functionName: 'liquidityUnshieldRequestId',
+        }),
       ]);
 
-      const phase = mapOnchainState(Number(stateNum));
-      const remainingSec = Math.max(0, Number(saleDeadline) - nowSec);
+      const onchainState = Number(stateNum);
+      const phase = mapOnchainState(onchainState);
+      const saleDeadlineSec = Number(saleDeadline);
+      const remainingSec = Math.max(0, saleDeadlineSec - nowSec);
       const endsInMinutes = Math.ceil(remainingSec / 60);
       const targetRaiseBnb = Number(targetRaiseUnits) / 1_000_000;
       const maxBidPerWalletBnb = Number(maxBidPerWalletUnits) / 1_000_000;
-      const revealedTotalBnb = revealedTotalUnits > 0n ? Number(revealedTotalUnits) / 1_000_000 : null;
+      const revealedTotalBnb =
+        onchainState >= 2 || onchainState === 4 ? Number(revealedTotalUnits) / 1_000_000 : null;
 
-      // Build onchain bidder list placeholder entries (exact count from chain; amounts remain encrypted!)
       const bidders = [];
       let userHasBid = false;
       let userBidHandle: string = zeroHash;
+      let userFilledHandle: string = zeroHash;
+      let userSettlementPrepared = false;
+      let userTokensClaimed = false;
+      let userFailedRefundClaimed = false;
 
       if (connectedWallet) {
         try {
-          userHasBid = await bscTestnetPublicClient.readContract({
-            address: addr,
-            abi: LAUNCHER_ABI,
-            functionName: 'hasBid',
-            args: [connectedWallet],
-          });
-          if (userHasBid) {
+          const [hb, sp, tc, frc] = await Promise.all([
+            bscTestnetPublicClient.readContract({
+              address: addr,
+              abi: LAUNCHER_ABI,
+              functionName: 'hasBid',
+              args: [connectedWallet],
+            }),
+            bscTestnetPublicClient.readContract({
+              address: addr,
+              abi: LAUNCHER_ABI,
+              functionName: 'settlementPrepared',
+              args: [connectedWallet],
+            }),
+            bscTestnetPublicClient.readContract({
+              address: addr,
+              abi: LAUNCHER_ABI,
+              functionName: 'tokensClaimed',
+              args: [connectedWallet],
+            }),
+            bscTestnetPublicClient.readContract({
+              address: addr,
+              abi: LAUNCHER_ABI,
+              functionName: 'failedRefundClaimed',
+              args: [connectedWallet],
+            }),
+          ]);
+          userHasBid = hb;
+          userSettlementPrepared = sp;
+          userTokensClaimed = tc;
+          userFailedRefundClaimed = frc;
+
+          if (hb) {
             userBidHandle = await bscTestnetPublicClient.readContract({
               address: addr,
               abi: LAUNCHER_ABI,
               functionName: 'getEncryptedBid',
+              args: [connectedWallet],
+            });
+          }
+          if (sp) {
+            userFilledHandle = await bscTestnetPublicClient.readContract({
+              address: addr,
+              abi: LAUNCHER_ABI,
+              functionName: 'getEncryptedFilledUnits',
               args: [connectedWallet],
             });
           }
@@ -107,9 +152,11 @@ export async function fetchLiveBscTestnetLaunches(connectedWallet?: Address | nu
           id: `live-user-${addr}`,
           label: 'You (Onchain)',
           wallet: shortenAddress(connectedWallet),
-          bidBnb: 0, // Encrypted onchain — never exposed in plaintext!
+          bidBnb: 0,
           ciphertextHandle: userBidHandle,
           isUser: true,
+          settled: userSettlementPrepared,
+          claimed: userTokensClaimed || userFailedRefundClaimed,
         });
       }
 
@@ -133,7 +180,7 @@ export async function fetchLiveBscTestnetLaunches(connectedWallet?: Address | nu
         creator: shortenAddress(creator),
         targetRaiseBnb,
         maxBidPerWalletBnb,
-        durationMinutes: Math.max(endsInMinutes, 60),
+        durationMinutes: Math.max(endsInMinutes, 2),
         endsInMinutes,
         phase,
         totalSupply: 1_000_000,
@@ -143,6 +190,14 @@ export async function fetchLiveBscTestnetLaunches(connectedWallet?: Address | nu
         poolAddress: pool !== zeroAddress ? pool : null,
         encryptedTotalHandle,
         isLiveOnchain: true,
+        onchainState,
+        saleDeadlineSec,
+        liquidityUnshieldRequestId,
+        userSettlementPrepared,
+        userTokensClaimed,
+        userFailedRefundClaimed,
+        userEncryptedBidHandle: userBidHandle,
+        userEncryptedFilledHandle: userFilledHandle,
       } as BlindPoolLaunchItem;
     }),
   );

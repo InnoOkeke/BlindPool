@@ -13,7 +13,7 @@ import {
   AlertCircle,
   RefreshCw,
 } from 'lucide-react';
-import { parseEther, type Address } from 'viem';
+import { formatEther, parseEther, type Address, type Hex } from 'viem';
 import { Navbar } from '@/components/Navbar';
 import { HowItWorksStrip } from '@/components/HowItWorksStrip';
 import { LaunchRoom } from '@/components/LaunchRoom';
@@ -26,7 +26,11 @@ import {
   FACTORY_ABI,
   LAUNCHER_ABI,
 } from '@/lib/contracts';
-import { encryptBidUnitsForBscTestnet } from '@/lib/fheBrowser';
+import {
+  encryptBidUnitsForBscTestnet,
+  publicDecryptUint64WithProof,
+  userDecryptUint64,
+} from '@/lib/fheBrowser';
 import { mineFlapVanitySaltInBrowser } from '@/lib/flapSalt';
 import { fetchFlapSaltLockFee, fetchLiveBscTestnetLaunches } from '@/lib/liveChain';
 import {
@@ -63,11 +67,14 @@ export default function BlindPoolHome() {
   const [actionPending, setActionPending] = useState(false);
   const [actionStatus, setActionStatus] = useState<string | null>(null);
   const [lastTxHash, setLastTxHash] = useState<string | null>(null);
+  const [decryptedBidsByLaunch, setDecryptedBidsByLaunch] = useState<Record<string, number>>({});
 
-  // Demo vault balances (also displays optimistic updates after live shields)
+  // Vault state
   const [publicBnb, setPublicBnb] = useState(5.0);
-  const [shieldedBnb, setShieldedBnb] = useState(2.5);
-  const [balanceDecrypted, setBalanceDecrypted] = useState(true);
+  const [shieldedBnb, setShieldedBnb] = useState(0);
+  const [balanceDecrypted, setBalanceDecrypted] = useState(false);
+  const [vaultBusy, setVaultBusy] = useState(false);
+  const [vaultStatus, setVaultStatus] = useState<string | null>(null);
 
   const [vaultOpen, setVaultOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
@@ -81,6 +88,12 @@ export default function BlindPoolHome() {
     try {
       const items = await fetchLiveBscTestnetLaunches(addr ?? null);
       setLiveLaunches(items);
+      if (addr) {
+        const rawBal = await bscTestnetPublicClient.getBalance({ address: addr });
+        const fmt = Number(formatEther(rawBal)).toFixed(4);
+        setWalletBalanceStr(fmt);
+        setPublicBnb(Number(fmt));
+      }
     } catch (err: unknown) {
       setWalletError(err instanceof Error ? err.message : 'Failed to load live BSC Testnet launches.');
     } finally {
@@ -117,10 +130,50 @@ export default function BlindPoolHome() {
     }
   }
 
+  async function handleToggleDecryptVault() {
+    if (mode === 'demo') {
+      setBalanceDecrypted((v) => !v);
+      return;
+    }
+    if (balanceDecrypted) {
+      setBalanceDecrypted(false);
+      return;
+    }
+    setVaultBusy(true);
+    setVaultStatus('Sign EIP-712 Zama permit in MetaMask to privately decrypt your cBNB balance...');
+    setWalletError(null);
+    try {
+      const account = await ensureConnectedWallet();
+      const walletClient = getInjectedWalletClient(account);
+      const handle = await bscTestnetPublicClient.readContract({
+        address: DEPLOYED_ADDRESSES.cBNB,
+        abi: CBNB_ABI,
+        functionName: 'confidentialBalanceOf',
+        args: [account],
+      });
+      const units = await userDecryptUint64({
+        handle,
+        contractAddress: DEPLOYED_ADDRESSES.cBNB,
+        userAddress: account,
+        walletClient,
+      });
+      setShieldedBnb(Number(units) / 1_000_000);
+      setBalanceDecrypted(true);
+      setVaultStatus(`Decrypted private balance: ${(Number(units) / 1_000_000).toFixed(4)} cBNB`);
+    } catch (err: unknown) {
+      setVaultStatus(null);
+      setWalletError(err instanceof Error ? err.message : 'Failed to decrypt cBNB balance.');
+    } finally {
+      setVaultBusy(false);
+    }
+  }
+
   async function handleShield(amount: number) {
     if (mode === 'live') {
+      setVaultBusy(true);
+      setVaultStatus('Confirm shield(tBNB → cBNB) in MetaMask...');
+      setWalletError(null);
       try {
-        setWalletError(null);
         const account = await ensureConnectedWallet();
         const walletClient = getInjectedWalletClient(account);
         const hash = await walletClient.writeContract({
@@ -131,17 +184,84 @@ export default function BlindPoolHome() {
           value: parseEther(amount.toString()),
         });
         setLastTxHash(hash);
+        setVaultStatus('Waiting for BSC Testnet confirmation...');
         await bscTestnetPublicClient.waitForTransactionReceipt({ hash });
+        setShieldedBnb((b) => Number((b + amount).toFixed(6)));
+        setBalanceDecrypted(true);
+        setVaultStatus(`Shielded ${amount.toFixed(4)} tBNB into encrypted cBNB on BSC Testnet!`);
+        await refreshLiveLaunches(account);
       } catch (err: unknown) {
+        setVaultStatus(null);
         setWalletError(err instanceof Error ? err.message : 'BSC Testnet shield transaction failed.');
-        return;
+      } finally {
+        setVaultBusy(false);
       }
+      return;
     }
     setPublicBnb((b) => Math.max(0, Number((b - amount).toFixed(6))));
     setShieldedBnb((b) => Number((b + amount).toFixed(6)));
   }
 
-  function handleUnshield(amount: number) {
+  async function handleUnshield(amount: number) {
+    if (mode === 'live') {
+      setVaultBusy(true);
+      setWalletError(null);
+      try {
+        const account = await ensureConnectedWallet();
+        const walletClient = getInjectedWalletClient(account);
+        const units = BigInt(Math.max(1, Math.round(amount * 1_000_000)));
+
+        setVaultStatus('1/3 Encrypting unshield amount via Zama FHEVM SDK...');
+        const { externalHandle, inputProof } = await encryptBidUnitsForBscTestnet({
+          units,
+          contractAddress: DEPLOYED_ADDRESSES.cBNB,
+          userAddress: account,
+        });
+
+        setVaultStatus('2/3 Confirm requestUnshieldExternal() in MetaMask...');
+        const reqTx = await walletClient.writeContract({
+          address: DEPLOYED_ADDRESSES.cBNB,
+          abi: CBNB_ABI,
+          functionName: 'requestUnshieldExternal',
+          args: [externalHandle, inputProof, account],
+        });
+        await bscTestnetPublicClient.waitForTransactionReceipt({ hash: reqTx });
+
+        const reqId = await bscTestnetPublicClient.readContract({
+          address: DEPLOYED_ADDRESSES.cBNB,
+          abi: CBNB_ABI,
+          functionName: 'nextUnshieldRequestId',
+        });
+        const burnedHandle = await bscTestnetPublicClient.readContract({
+          address: DEPLOYED_ADDRESSES.cBNB,
+          abi: CBNB_ABI,
+          functionName: 'getUnshieldHandle',
+          args: [reqId],
+        });
+
+        setVaultStatus('3/3 Fetching Zama KMS decryption proof & finalizing native tBNB release...');
+        const { clearUnits, decryptionProof } = await publicDecryptUint64WithProof(burnedHandle);
+        const finTx = await walletClient.writeContract({
+          address: DEPLOYED_ADDRESSES.cBNB,
+          abi: CBNB_ABI,
+          functionName: 'finalizeUnshield',
+          args: [reqId, clearUnits, decryptionProof],
+        });
+        setLastTxHash(finTx);
+        await bscTestnetPublicClient.waitForTransactionReceipt({ hash: finTx });
+
+        const releasedBnb = Number(clearUnits) / 1_000_000;
+        setShieldedBnb((b) => Math.max(0, Number((b - releasedBnb).toFixed(6))));
+        setVaultStatus(`Unshielded ${releasedBnb.toFixed(4)} cBNB → native tBNB via Zama KMS proof!`);
+        await refreshLiveLaunches(account);
+      } catch (err: unknown) {
+        setVaultStatus(null);
+        setWalletError(err instanceof Error ? err.message : 'Live unshield failed.');
+      } finally {
+        setVaultBusy(false);
+      }
+      return;
+    }
     setShieldedBnb((b) => Math.max(0, Number((b - amount).toFixed(6))));
     setPublicBnb((b) => Number((b + amount).toFixed(6)));
   }
@@ -170,7 +290,7 @@ export default function BlindPoolHome() {
 
         const targetUnits = BigInt(Math.max(1000, Math.round(data.targetRaiseBnb * 1_000_000)));
         const maxCapUnits = BigInt(Math.max(500, Math.round(data.maxBidPerWalletBnb * 1_000_000)));
-        const durationSec = BigInt(Math.max(300, Math.round(data.durationMinutes * 60)));
+        const durationSec = BigInt(Math.max(120, Math.round(data.durationMinutes * 60)));
 
         setCreateProgress('Confirm createDirectLaunch in MetaMask (locks salt on Flap Portal)...');
         const walletClient = getInjectedWalletClient(account);
@@ -201,9 +321,7 @@ export default function BlindPoolHome() {
         setCreateOpen(false);
         if (refreshed[0]) {
           setSelectedLaunchId(refreshed[0].id);
-          setActionStatus(
-            `Live BlindPool deployed on BSC Testnet! Flap vanity token locked: ${predictedToken}`,
-          );
+          setActionStatus(`Live BlindPool deployed on BSC Testnet! Flap vanity token locked: ${predictedToken}`);
         }
       } catch (err: unknown) {
         setWalletError(err instanceof Error ? err.message : 'Live BSC Testnet launch creation failed.');
@@ -214,7 +332,6 @@ export default function BlindPoolHome() {
       return;
     }
 
-    // Demo mode
     const id = `${data.symbol.toLowerCase()}-${Date.now()}`;
     const newItem: BlindPoolLaunchItem = {
       id,
@@ -255,7 +372,6 @@ export default function BlindPoolHome() {
         const walletClient = getInjectedWalletClient(account);
         const bidUnits = BigInt(Math.max(1, Math.round(requestedBnb * 1_000_000)));
 
-        // Step 1: Ensure operator approval on ConfidentialBNB
         setActionStatus('Checking cBNB operator permission on BSC Testnet...');
         const isOp = await bscTestnetPublicClient.readContract({
           address: DEPLOYED_ADDRESSES.cBNB,
@@ -275,7 +391,6 @@ export default function BlindPoolHome() {
           await bscTestnetPublicClient.waitForTransactionReceipt({ hash: opHash });
         }
 
-        // Step 2: Client-side Zama FHE encryption + ZK input proof via live BSC Testnet relayer
         setActionStatus('Encrypting bid client-side via Zama FHEVM SDK & BSC Testnet relayer...');
         const { externalHandle, inputProof } = await encryptBidUnitsForBscTestnet({
           units: bidUnits,
@@ -283,7 +398,6 @@ export default function BlindPoolHome() {
           userAddress: account,
         });
 
-        // Step 3: Submit encrypted bid onchain
         setActionStatus('Confirm placeBlindBid() in MetaMask...');
         const bidHash = await walletClient.writeContract({
           address: launcherAddr,
@@ -308,7 +422,6 @@ export default function BlindPoolHome() {
       return;
     }
 
-    // Demo mode
     setDemoLaunches((prev) =>
       prev.map((launch) => {
         if (launch.id !== launchId || launch.phase !== 'BIDDING') return launch;
@@ -351,34 +464,206 @@ export default function BlindPoolHome() {
     );
   }
 
-  function handleCloseAndLaunch(launchId: string) {
+  async function handleDecryptMyBid(launchId: string) {
+    const target = liveLaunches.find((l) => l.id === launchId);
+    if (!target || !target.userEncryptedBidHandle) return;
+    setActionPending(true);
+    setWalletError(null);
+    setActionStatus('Sign EIP-712 Zama permit in MetaMask to decrypt your personal bid...');
+    try {
+      const account = await ensureConnectedWallet();
+      const walletClient = getInjectedWalletClient(account);
+      const units = await userDecryptUint64({
+        handle: target.userEncryptedBidHandle as Hex,
+        contractAddress: target.address as Address,
+        userAddress: account,
+        walletClient,
+      });
+      const bnb = Number(units) / 1_000_000;
+      setDecryptedBidsByLaunch((prev) => ({ ...prev, [launchId]: bnb }));
+      setActionStatus(`Decrypted your private bid onchain: ${bnb.toFixed(4)} cBNB`);
+    } catch (err: unknown) {
+      setActionStatus(null);
+      setWalletError(err instanceof Error ? err.message : 'Failed to decrypt personal bid.');
+    } finally {
+      setActionPending(false);
+    }
+  }
+
+  async function handleCloseBidding(launchId: string) {
+    if (mode === 'live') {
+      const target = liveLaunches.find((l) => l.id === launchId);
+      if (!target) return;
+      setActionPending(true);
+      setWalletError(null);
+      setActionStatus('Confirm closeBidding() in MetaMask to request Zama KMS total reveal...');
+      try {
+        const account = await ensureConnectedWallet();
+        const walletClient = getInjectedWalletClient(account);
+        const hash = await walletClient.writeContract({
+          address: target.address as Address,
+          abi: LAUNCHER_ABI,
+          functionName: 'closeBidding',
+        });
+        setLastTxHash(hash);
+        await bscTestnetPublicClient.waitForTransactionReceipt({ hash });
+        setActionStatus('Bidding closed! Proceed to Step 2 to verify the aggregate total with Zama KMS.');
+        await refreshLiveLaunches(account);
+      } catch (err: unknown) {
+        setActionStatus(null);
+        setWalletError(err instanceof Error ? err.message : 'closeBidding() failed.');
+      } finally {
+        setActionPending(false);
+      }
+      return;
+    }
+
     setDemoLaunches((prev) =>
       prev.map((launch) => {
         if (launch.id !== launchId || launch.phase !== 'BIDDING') return launch;
         const total = Number(launch.bidders.reduce((acc, b) => acc + b.bidBnb, 0).toFixed(6));
         if (total < launch.targetRaiseBnb) {
-          return {
-            ...launch,
-            phase: 'FAILED',
-            endsInMinutes: 0,
-            revealedTotalBnb: total,
-          };
+          return { ...launch, phase: 'FAILED', endsInMinutes: 0, revealedTotalBnb: total };
         }
-        const tokenAddr = `${makeShortAddress(`tok-${launchId}`).slice(0, 6)}...7777`;
-        const poolAddr = `${makeShortAddress(`pool-${launchId}`).slice(0, 6)}...F200`;
         return {
           ...launch,
           phase: 'LAUNCHED',
           endsInMinutes: 0,
           revealedTotalBnb: total,
-          tokenAddress: tokenAddr,
-          poolAddress: poolAddr,
+          tokenAddress: `${makeShortAddress(`tok-${launchId}`).slice(0, 6)}...7777`,
+          poolAddress: `${makeShortAddress(`pool-${launchId}`).slice(0, 6)}...F200`,
         };
       }),
     );
   }
 
-  function handleSettleAndClaim(launchId: string, stealthAddress: string) {
+  async function handleFinalizeTotal(launchId: string) {
+    const target = liveLaunches.find((l) => l.id === launchId);
+    if (!target) return;
+    setActionPending(true);
+    setWalletError(null);
+    try {
+      const account = await ensureConnectedWallet();
+      const walletClient = getInjectedWalletClient(account);
+      setActionStatus('Fetching Zama KMS public decryption proof for aggregate total...');
+      const { clearUnits, decryptionProof } = await publicDecryptUint64WithProof(
+        target.encryptedTotalHandle as Hex,
+      );
+      setActionStatus(
+        `KMS verified total = ${(Number(clearUnits) / 1_000_000).toFixed(4)} BNB. Confirm finalizeTotalAndPrepareLaunch() in MetaMask...`,
+      );
+      const hash = await walletClient.writeContract({
+        address: target.address as Address,
+        abi: LAUNCHER_ABI,
+        functionName: 'finalizeTotalAndPrepareLaunch',
+        args: [clearUnits, decryptionProof],
+      });
+      setLastTxHash(hash);
+      await bscTestnetPublicClient.waitForTransactionReceipt({ hash });
+      setActionStatus('Aggregate total verified onchain! Ready for Step 3: Execute Flap Pool Launch.');
+      await refreshLiveLaunches(account);
+    } catch (err: unknown) {
+      setActionStatus(null);
+      setWalletError(err instanceof Error ? err.message : 'finalizeTotalAndPrepareLaunch() failed.');
+    } finally {
+      setActionPending(false);
+    }
+  }
+
+  async function handleExecuteFlapLaunch(launchId: string) {
+    const target = liveLaunches.find((l) => l.id === launchId);
+    if (!target || !target.liquidityUnshieldRequestId) return;
+    setActionPending(true);
+    setWalletError(null);
+    try {
+      const account = await ensureConnectedWallet();
+      const walletClient = getInjectedWalletClient(account);
+      setActionStatus('Reading cBNB unshield handle & fetching Zama KMS proof...');
+      const unshieldHandle = await bscTestnetPublicClient.readContract({
+        address: DEPLOYED_ADDRESSES.cBNB,
+        abi: CBNB_ABI,
+        functionName: 'getUnshieldHandle',
+        args: [target.liquidityUnshieldRequestId],
+      });
+      const { clearUnits, decryptionProof } = await publicDecryptUint64WithProof(unshieldHandle);
+      setActionStatus('Confirm executeFlapLaunch() in MetaMask (seeds Flap V2 pool + burns LP)...');
+      const hash = await walletClient.writeContract({
+        address: target.address as Address,
+        abi: LAUNCHER_ABI,
+        functionName: 'executeFlapLaunch',
+        args: [clearUnits, decryptionProof],
+      });
+      setLastTxHash(hash);
+      await bscTestnetPublicClient.waitForTransactionReceipt({ hash });
+      setActionStatus('Flap V2 Pool launched on BSC Testnet with LP burned! Bidders can now settle & stealth-claim.');
+      await refreshLiveLaunches(account);
+    } catch (err: unknown) {
+      setActionStatus(null);
+      setWalletError(err instanceof Error ? err.message : 'executeFlapLaunch() failed.');
+    } finally {
+      setActionPending(false);
+    }
+  }
+
+  async function handlePrepareSettlement(launchId: string) {
+    const target = liveLaunches.find((l) => l.id === launchId);
+    if (!target) return;
+    setActionPending(true);
+    setWalletError(null);
+    setActionStatus('Confirm prepareMySettlement() in MetaMask (computes pro-rata fill + refunds excess cBNB)...');
+    try {
+      const account = await ensureConnectedWallet();
+      const walletClient = getInjectedWalletClient(account);
+      const hash = await walletClient.writeContract({
+        address: target.address as Address,
+        abi: LAUNCHER_ABI,
+        functionName: 'prepareMySettlement',
+      });
+      setLastTxHash(hash);
+      await bscTestnetPublicClient.waitForTransactionReceipt({ hash });
+      setActionStatus('Private excess cBNB refunded! Enter a stealth wallet below to claim your tokens.');
+      await refreshLiveLaunches(account);
+    } catch (err: unknown) {
+      setActionStatus(null);
+      setWalletError(err instanceof Error ? err.message : 'prepareMySettlement() failed.');
+    } finally {
+      setActionPending(false);
+    }
+  }
+
+  async function handleClaimTokens(launchId: string, stealthAddress: string) {
+    if (mode === 'live') {
+      const target = liveLaunches.find((l) => l.id === launchId);
+      if (!target || !target.userEncryptedFilledHandle) return;
+      setActionPending(true);
+      setWalletError(null);
+      try {
+        const account = await ensureConnectedWallet();
+        const walletClient = getInjectedWalletClient(account);
+        setActionStatus('Fetching Zama KMS proof for your filled allocation...');
+        const { clearUnits, decryptionProof } = await publicDecryptUint64WithProof(
+          target.userEncryptedFilledHandle as Hex,
+        );
+        setActionStatus(`Confirm claimTokens() to stealth wallet ${shortenAddress(stealthAddress)}...`);
+        const hash = await walletClient.writeContract({
+          address: target.address as Address,
+          abi: LAUNCHER_ABI,
+          functionName: 'claimTokens',
+          args: [stealthAddress as Address, clearUnits, decryptionProof],
+        });
+        setLastTxHash(hash);
+        await bscTestnetPublicClient.waitForTransactionReceipt({ hash });
+        setActionStatus(`Tokens claimed directly to stealth wallet ${shortenAddress(stealthAddress)}!`);
+        await refreshLiveLaunches(account);
+      } catch (err: unknown) {
+        setActionStatus(null);
+        setWalletError(err instanceof Error ? err.message : 'claimTokens() failed.');
+      } finally {
+        setActionPending(false);
+      }
+      return;
+    }
+
     setDemoLaunches((prev) =>
       prev.map((launch) => {
         if (launch.id !== launchId || launch.phase !== 'LAUNCHED' || launch.revealedTotalBnb === null) return launch;
@@ -414,15 +699,40 @@ export default function BlindPoolHome() {
     );
   }
 
-  function handleClaimFailedRefund(launchId: string) {
+  async function handleClaimFailedRefund(launchId: string) {
+    if (mode === 'live') {
+      const target = liveLaunches.find((l) => l.id === launchId);
+      if (!target) return;
+      setActionPending(true);
+      setWalletError(null);
+      setActionStatus('Confirm claimFailedRefund() in MetaMask to reclaim 100% encrypted cBNB...');
+      try {
+        const account = await ensureConnectedWallet();
+        const walletClient = getInjectedWalletClient(account);
+        const hash = await walletClient.writeContract({
+          address: target.address as Address,
+          abi: LAUNCHER_ABI,
+          functionName: 'claimFailedRefund',
+        });
+        setLastTxHash(hash);
+        await bscTestnetPublicClient.waitForTransactionReceipt({ hash });
+        setActionStatus('100% of your encrypted cBNB was returned privately without revealing your bid!');
+        await refreshLiveLaunches(account);
+      } catch (err: unknown) {
+        setActionStatus(null);
+        setWalletError(err instanceof Error ? err.message : 'claimFailedRefund() failed.');
+      } finally {
+        setActionPending(false);
+      }
+      return;
+    }
+
     setDemoLaunches((prev) =>
       prev.map((launch) => {
         if (launch.id !== launchId || launch.phase !== 'FAILED') return launch;
         const userBidder = launch.bidders.find((b) => b.isUser);
         if (!userBidder || userBidder.claimed) return launch;
-
         setShieldedBnb((s) => Number((s + userBidder.bidBnb).toFixed(6)));
-
         return {
           ...launch,
           bidders: launch.bidders.map((b) => (b.isUser ? { ...b, claimed: true } : b)),
@@ -448,6 +758,13 @@ export default function BlindPoolHome() {
           setSelectedLaunchId(null);
           setActionStatus(null);
           setLastTxHash(null);
+          if (m === 'demo') {
+            setPublicBnb(5.0);
+            setShieldedBnb(2.5);
+            setBalanceDecrypted(true);
+          } else {
+            setBalanceDecrypted(false);
+          }
         }}
         walletAddress={walletAddress}
         walletBalance={walletBalanceStr}
@@ -508,7 +825,6 @@ export default function BlindPoolHome() {
               </div>
             </div>
 
-            {/* White Ledger Receipt Card on Solid Indigo Field */}
             {featured && (
               <div className="lg:col-span-5">
                 <div className="rounded-[4px] border-2 border-[#17113d] bg-white p-6 text-[#14112b]">
@@ -561,8 +877,8 @@ export default function BlindPoolHome() {
             <div className="flex items-center gap-2">
               <CheckCircle2 className="h-4 w-4 shrink-0 text-[#0b6b4a]" />
               <span>
-                <strong className="text-[#14112b]">Interactive Demo Mode:</strong> Test all 4 steps including
-                fast-forward Flap clearing &amp; stealth claims in 10 seconds with zero gas.
+                <strong className="text-[#14112b]">Interactive Demo Mode:</strong> Instant zero-gas simulation matching
+                our verified Solidity contracts.
               </span>
             </div>
             <button
@@ -581,7 +897,7 @@ export default function BlindPoolHome() {
             <div className="flex flex-wrap items-center gap-2">
               <Shield className="h-4 w-4 shrink-0 text-[#4c22b8]" />
               <span>
-                <strong>BSC Testnet Live (Chain 97):</strong> Reading live pools from{' '}
+                <strong>BSC Testnet Live (Chain 97):</strong>{' '}
                 <a
                   href={`${BSC_TESTNET.explorerUrl}/address/${DEPLOYED_ADDRESSES.factory}`}
                   target="_blank"
@@ -608,10 +924,13 @@ export default function BlindPoolHome() {
               onClick={() => {
                 setMode('demo');
                 setSelectedLaunchId(null);
+                setPublicBnb(5.0);
+                setShieldedBnb(2.5);
+                setBalanceDecrypted(true);
               }}
               className="font-semibold text-[#14112b] hover:underline"
             >
-              Try Zero-Gas Interactive Demo →
+              Try Zero-Gas Demo →
             </button>
           </div>
         )}
@@ -625,14 +944,19 @@ export default function BlindPoolHome() {
             actionPending={actionPending}
             actionStatus={actionStatus}
             lastTxHash={lastTxHash}
+            decryptedUserBidBnb={decryptedBidsByLaunch[selectedLaunch.id] ?? null}
             onBack={() => {
               setSelectedLaunchId(null);
               setActionStatus(null);
             }}
             onOpenVault={() => setVaultOpen(true)}
             onPlaceBid={handlePlaceBid}
-            onCloseAndLaunch={handleCloseAndLaunch}
-            onSettleAndClaim={handleSettleAndClaim}
+            onDecryptMyBid={handleDecryptMyBid}
+            onCloseBidding={handleCloseBidding}
+            onFinalizeTotal={handleFinalizeTotal}
+            onExecuteFlapLaunch={handleExecuteFlapLaunch}
+            onPrepareSettlement={handlePrepareSettlement}
+            onClaimTokens={handleClaimTokens}
             onClaimFailedRefund={handleClaimFailedRefund}
           />
         ) : (
@@ -687,7 +1011,7 @@ export default function BlindPoolHome() {
                   Loading live BlindPool launches from BNB Smart Chain Testnet...
                 </div>
               ) : filteredLaunches.length === 0 ? (
-                <div className="paper-card p-8 text-center space-y-3">
+                <div className="paper-card space-y-3 p-8 text-center">
                   <p className="text-sm font-semibold text-[#14112b]">No pools match this filter yet.</p>
                   <button
                     type="button"
@@ -728,12 +1052,20 @@ export default function BlindPoolHome() {
                             className={`rounded-[3px] border px-2 py-0.5 font-mono-code text-[10px] font-bold uppercase ${
                               item.phase === 'BIDDING'
                                 ? 'border-[#0b6b4a]/30 bg-[#e6f4ee] text-[#0b6b4a]'
-                                : item.phase === 'LAUNCHED'
-                                  ? 'border-[#9a6110]/30 bg-[#fbf0dc] text-[#9a6110]'
-                                  : 'border-[#c8102e]/30 bg-[#fbe5e8] text-[#c8102e]'
+                                : item.phase === 'CLEARING'
+                                  ? 'border-[#4c22b8]/30 bg-[#ece8fb] text-[#4c22b8]'
+                                  : item.phase === 'LAUNCHED'
+                                    ? 'border-[#9a6110]/30 bg-[#fbf0dc] text-[#9a6110]'
+                                    : 'border-[#c8102e]/30 bg-[#fbe5e8] text-[#c8102e]'
                             }`}
                           >
-                            {item.phase === 'BIDDING' ? 'Open' : item.phase === 'LAUNCHED' ? 'Flap Live' : 'Refund'}
+                            {item.phase === 'BIDDING'
+                              ? 'Open'
+                              : item.phase === 'CLEARING'
+                                ? 'Clearing'
+                                : item.phase === 'LAUNCHED'
+                                  ? 'Flap Live'
+                                  : 'Refund'}
                           </span>
                         </div>
 
@@ -750,13 +1082,13 @@ export default function BlindPoolHome() {
                           </div>
                           <div>
                             <span className="font-mono-code text-[10px] uppercase text-[#57546e]">Committed</span>
-                            {item.phase === 'BIDDING' ? (
+                            {item.revealedTotalBnb === null ? (
                               <p className="flex items-center gap-1 font-bold text-[#0b6b4a]">
                                 <Lock className="h-3 w-3" /> Sealed
                               </p>
                             ) : (
                               <p className="font-mono-code font-bold text-[#0b6b4a]">
-                                {item.revealedTotalBnb?.toFixed(3)} BNB
+                                {item.revealedTotalBnb.toFixed(4)} BNB
                               </p>
                             )}
                           </div>
@@ -777,7 +1109,7 @@ export default function BlindPoolHome() {
                             </>
                           ) : (
                             <>
-                              <Flame className="h-3.5 w-3.5 text-[#9a6110]" /> Flap V2 LP Burned
+                              <Flame className="h-3.5 w-3.5 text-[#9a6110]" /> Flap V2 Pool
                             </>
                           )}
                         </span>
@@ -841,11 +1173,14 @@ export default function BlindPoolHome() {
       />
       <VaultDrawer
         open={vaultOpen}
-        onClose={() => setVaultOpen(false)}
+        mode={mode}
         publicBnbBalance={publicBnb}
         shieldedBalanceBnb={shieldedBnb}
         balanceDecrypted={balanceDecrypted}
-        onToggleDecrypt={() => setBalanceDecrypted((v) => !v)}
+        busy={vaultBusy}
+        statusText={vaultStatus}
+        onClose={() => setVaultOpen(false)}
+        onToggleDecrypt={handleToggleDecryptVault}
         onShield={handleShield}
         onUnshield={handleUnshield}
       />
