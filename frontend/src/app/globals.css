@@ -1,0 +1,35 @@
+@import "tailwindcss";
+
+:root {
+  --bg-canvas: #080a0f;
+  --bg-card: #10141e;
+  --bg-elevated: #161c2a;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --bnb-gold: #f0b90b;
+  --shield-green: #10b981;
+}
+
+html,
+body {
+  background-color: var(--bg-canvas);
+  color: #f3f5f8;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-mono-code {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.glass-card {
+  background: linear-gradient(180deg, rgba(18, 23, 35, 0.92) 0%, rgba(12, 16, 25, 0.96) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.glow-gold {
+  box-shadow: 0 0 0 1px rgba(240, 185, 11, 0.25), 0 12px 32px -12px rgba(240, 185, 11, 0.22);
+}
+
+.glow-emerald {
+  box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.28), 0 12px 32px -12px rgba(16, 185, 129, 0.18);
+}

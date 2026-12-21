@@ -1,0 +1,13 @@
+{
+  "chainId": 31337,
+  "network": "localhost",
+  "deployedAt": "2026-12-19T09:06:54.512Z",
+  "contracts": {
+    "flapPortal": "0x5fbdb2315678afecb367f032d93f642f64180aa3",
+    "flapGuardian": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+    "cBNB": "0xe7f1725e7734ce288f8367e1bb143e90bb3f0512",
+    "factory": "0x9fe46736679d2d9a65f0992f2272de9f3c7fa6e0",
+    "zamaCUsdcMock": null,
+    "zamaUsdcMock": null
+  }
+}
