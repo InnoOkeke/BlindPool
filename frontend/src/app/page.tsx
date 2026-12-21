@@ -781,14 +781,6 @@ export default function BlindPoolHome() {
         <section className="border-b border-[#17113d] bg-[#261c66] text-white">
           <div className="mx-auto grid max-w-6xl grid-cols-1 items-center gap-8 px-4 py-12 sm:px-6 lg:grid-cols-12 lg:py-16">
             <div className="space-y-5 lg:col-span-7">
-              <div className="inline-flex items-center gap-2 rounded-[4px] border border-[#3d2793] bg-[#17113d] px-2.5 py-1 font-mono-code text-[11px] font-medium text-[#d6ccfb]">
-                <Lock className="h-3 w-3" />
-                <span>Zama FHE Encrypted Bidding</span>
-                <span>·</span>
-                <Flame className="h-3 w-3" />
-                <span>Direct to Flap Pool Launch</span>
-              </div>
-
               <h1 className="text-3xl font-bold leading-tight tracking-tight text-white sm:text-5xl">
                 Launch &amp; buy tokens without snipers.
               </h1>
