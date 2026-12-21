@@ -49,7 +49,7 @@
 > - Real `lf-v1` Flap Pool Launch LauncherFactory + Guardian-only beacon proxy
 >
 > Try it live & inspect the BSC Testnet contracts 👇
-> 🌐 App: <YOUR_VERCEL_URL>
+> 🌐 App: https://blindpool-eight.vercel.app
 > 💻 GitHub: https://github.com/InnoOkeke/BlindPool
 > Built for the @BNBChainDevs Privacy Hackathon!
 

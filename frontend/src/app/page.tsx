@@ -12,12 +12,12 @@ import {
   ExternalLink,
   AlertCircle,
 } from 'lucide-react';
+import { parseEther, type Address } from 'viem';
 import { Navbar } from '@/components/Navbar';
 import { HowItWorksStrip } from '@/components/HowItWorksStrip';
 import { LaunchRoom } from '@/components/LaunchRoom';
 import { CreateLaunchModal } from '@/components/CreateLaunchModal';
 import { VaultDrawer } from '@/components/VaultDrawer';
-import { parseEther, type Address } from 'viem';
 import { BSC_TESTNET, CBNB_ABI, DEPLOYED_ADDRESSES } from '@/lib/contracts';
 import {
   INITIAL_SANDBOX_LAUNCHES,
@@ -45,7 +45,7 @@ export default function BlindPoolHome() {
   const [connecting, setConnecting] = useState(false);
   const [walletError, setWalletError] = useState<string | null>(null);
 
-  // Demo vault state (starts with 5.0 public BNB & 2.5 pre-shielded cBNB so users can test immediately)
+  // Vault state
   const [publicBnb, setPublicBnb] = useState(5.0);
   const [shieldedBnb, setShieldedBnb] = useState(2.5);
   const [balanceDecrypted, setBalanceDecrypted] = useState(true);
@@ -259,8 +259,10 @@ export default function BlindPoolHome() {
     return true;
   });
 
+  const featured = launches[0];
+
   return (
-    <div className="min-h-screen bg-[#080a0f]">
+    <div className="min-h-screen bg-[#f7f7fa] text-[#14112b]">
       <Navbar
         mode={mode}
         onModeChange={setMode}
@@ -274,43 +276,132 @@ export default function BlindPoolHome() {
         connecting={connecting}
       />
 
-      <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6">
-        {/* Transparent Mode Status Bar */}
+      {/* Owo-Back Signature Solid Indigo Hero Band (Home View) */}
+      {!selectedLaunch && (
+        <section className="border-b border-[#17113d] bg-[#261c66] text-white">
+          <div className="mx-auto grid max-w-6xl grid-cols-1 items-center gap-8 px-4 py-12 sm:px-6 lg:grid-cols-12 lg:py-16">
+            <div className="space-y-5 lg:col-span-7">
+              <div className="inline-flex items-center gap-2 rounded-[4px] border border-[#3d2793] bg-[#17113d] px-2.5 py-1 font-mono-code text-[11px] font-medium text-[#d6ccfb]">
+                <Lock className="h-3 w-3" />
+                <span>Zama FHE Encrypted Bidding</span>
+                <span>·</span>
+                <Flame className="h-3 w-3" />
+                <span>Direct to Flap Pool Launch</span>
+              </div>
+
+              <h1 className="text-3xl font-bold leading-tight tracking-tight text-white sm:text-5xl">
+                Launch &amp; buy tokens without snipers.
+              </h1>
+
+              <p className="max-w-xl text-base leading-relaxed text-[#d6ccfb]">
+                Every bid stays encrypted on BNB Chain until the launch window closes. Everyone clears at one fair
+                price, liquidity launches straight into a Flap V2 pool with burned LP, and winners claim tokens to any
+                stealth wallet.
+              </p>
+
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setSelectedLaunchId(featured?.id || null)}
+                  className="flex items-center gap-2 rounded-[4px] bg-white px-5 py-3 text-sm font-bold text-[#14112b] transition hover:bg-[#ece8fb]"
+                >
+                  Open Live Launch ({featured?.symbol})
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCreateOpen(true)}
+                  className="rounded-[4px] bg-[#4c22b8] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#3b1a92]"
+                >
+                  Create Fair Launch
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setVaultOpen(true)}
+                  className="rounded-[4px] border border-[#d6ccfb]/40 bg-[#17113d] px-4 py-3 text-sm font-medium text-white transition hover:bg-[#3d2793]"
+                >
+                  Shielded Vault
+                </button>
+              </div>
+            </div>
+
+            {/* Iconic Crisp White Ledger Receipt Card on Solid Indigo Field */}
+            {featured && (
+              <div className="lg:col-span-5">
+                <div className="rounded-[4px] bg-white p-6 text-[#14112b] border-2 border-[#17113d]">
+                  <div className="flex items-center justify-between text-xs text-[#57546e]">
+                    <span>Active BlindPool Launch</span>
+                    <span className="font-mono-code font-semibold text-[#4c22b8]">${featured.symbol}</span>
+                  </div>
+
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <p className="font-mono-code text-4xl font-extrabold tracking-tight text-[#14112b]">
+                        {featured.targetRaiseBnb.toFixed(2)} BNB
+                      </p>
+                      <p className="mt-0.5 text-xs text-[#57546e]">Target liquidity to Flap V2 Pool</p>
+                    </div>
+                    <span className="stamp-badge -rotate-3 px-3 py-1 text-xs">NO SNIPERS</span>
+                  </div>
+
+                  <div className="mt-5 grid grid-cols-2 gap-2 border-t border-[#dcd9e8] pt-4 text-xs">
+                    <div>
+                      <p className="text-[#57546e]">Bid Sizes</p>
+                      <p className="font-mono-code font-bold text-[#0b6b4a]">Encrypted (FHE)</p>
+                    </div>
+                    <div>
+                      <p className="text-[#57546e]">DEX Destination</p>
+                      <p className="font-mono-code font-bold text-[#14112b]">Flap Pool · LP Burned</p>
+                    </div>
+                  </div>
+                </div>
+                <p className="mt-2.5 text-xs text-[#d6ccfb]">
+                  Private by math: individual bids never appear in plaintext on BscScan.
+                </p>
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
+      <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
+        {/* Wallet Error */}
         {walletError && (
-          <div className="mb-6 flex items-center gap-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
-            <AlertCircle className="h-4 w-4 shrink-0 text-amber-400" />
+          <div className="mb-5 flex items-center gap-2 rounded-[4px] border border-[#c8102e] bg-[#fbe5e8] px-4 py-3 text-xs font-medium text-[#c8102e]">
+            <AlertCircle className="h-4 w-4 shrink-0" />
             <span>{walletError}</span>
           </div>
         )}
 
+        {/* Mode Banner */}
         {mode === 'demo' ? (
-          <div className="mb-6 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/20 bg-emerald-500/8 px-4 py-2.5 text-xs text-emerald-200">
+          <div className="mb-6 flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-[#dcd9e8] bg-white px-4 py-2.5 text-xs text-[#57546e]">
             <div className="flex items-center gap-2">
-              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-[#0b6b4a]" />
               <span>
-                <strong>Interactive Demo Mode:</strong> Mirrors the exact verified Solidity &amp; Zama FHEVM logic
-                (5/5 Hardhat FHE tests passing) so you can test all 4 steps instantly with zero gas.
+                <strong className="text-[#14112b]">Interactive Demo Mode:</strong> Mirrors our verified Zama FHEVM +
+                Flap Pool Launch contracts (5/5 Hardhat FHE tests passing) with zero gas.
               </span>
             </div>
             <button
               type="button"
               onClick={() => setMode('live')}
-              className="font-semibold text-[#f0b90b] hover:underline"
+              className="font-semibold text-[#4c22b8] hover:underline"
             >
               Switch to BSC Testnet Live →
             </button>
           </div>
         ) : (
-          <div className="mb-6 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#f0b90b]/30 bg-[#f0b90b]/10 px-4 py-2.5 text-xs text-[#f8d76e]">
+          <div className="mb-6 flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-[#4c22b8] bg-[#ece8fb] px-4 py-2.5 text-xs text-[#14112b]">
             <div className="flex flex-wrap items-center gap-2">
-              <Shield className="h-4 w-4 shrink-0 text-[#f0b90b]" />
+              <Shield className="h-4 w-4 shrink-0 text-[#4c22b8]" />
               <span>
                 <strong>BSC Testnet Live (Chain 97):</strong>{' '}
                 <a
                   href={`${BSC_TESTNET.explorerUrl}/address/${DEPLOYED_ADDRESSES.cBNB}`}
                   target="_blank"
                   rel="noreferrer"
-                  className="font-mono-code underline hover:text-white"
+                  className="font-mono-code font-semibold text-[#4c22b8] underline"
                 >
                   cBNB {shortenAddress(DEPLOYED_ADDRESSES.cBNB)}
                 </a>{' '}
@@ -319,20 +410,20 @@ export default function BlindPoolHome() {
                   href={`${BSC_TESTNET.explorerUrl}/address/${DEPLOYED_ADDRESSES.factory}`}
                   target="_blank"
                   rel="noreferrer"
-                  className="font-mono-code underline hover:text-white"
+                  className="font-mono-code font-semibold text-[#4c22b8] underline"
                 >
                   Factory {shortenAddress(DEPLOYED_ADDRESSES.factory)}
                 </a>{' '}
                 · Flap Portal{' '}
-                <span className="font-mono-code">{shortenAddress(BSC_TESTNET.flapPortal)}</span>
+                <span className="font-mono-code font-semibold">{shortenAddress(BSC_TESTNET.flapPortal)}</span>
               </span>
             </div>
             <button
               type="button"
               onClick={() => setMode('demo')}
-              className="font-semibold text-white hover:underline"
+              className="font-semibold text-[#14112b] hover:underline"
             >
-              Back to Interactive Demo
+              Back to Demo
             </button>
           </div>
         )}
@@ -352,84 +443,30 @@ export default function BlindPoolHome() {
           />
         ) : (
           <div className="space-y-10">
-            {/* Hero */}
-            <section className="glass-card relative overflow-hidden rounded-3xl p-6 sm:p-10">
-              <div className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-[#f0b90b]/12 blur-3xl" />
-              <div className="pointer-events-none absolute -bottom-24 left-1/3 h-64 w-64 rounded-full bg-emerald-500/10 blur-3xl" />
-
-              <div className="relative max-w-3xl space-y-5">
-                <div className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs font-medium text-slate-300">
-                  <Lock className="h-3.5 w-3.5 text-emerald-400" />
-                  <span>Encrypted Bidding (Zama FHE)</span>
-                  <span className="text-slate-600">·</span>
-                  <Flame className="h-3.5 w-3.5 text-[#f0b90b]" />
-                  <span>Instant DEX Liquidity (Flap Pool Launch)</span>
-                </div>
-
-                <h1 className="text-3xl font-bold tracking-tight text-white sm:text-5xl">
-                  Launch &amp; Buy Tokens{' '}
-                  <span className="bg-gradient-to-r from-[#f0b90b] to-emerald-400 bg-clip-text text-transparent">
-                    Without Snipers.
-                  </span>
-                </h1>
-
-                <p className="max-w-2xl text-base leading-relaxed text-slate-300">
-                  Every bid stays encrypted onchain until the launch window closes. Everyone clears at the exact same
-                  fair price, liquidity launches directly onto Flap with burned LP, unused BNB refunds privately, and
-                  winners claim tokens to any stealth wallet.
-                </p>
-
-                <div className="flex flex-wrap items-center gap-3 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedLaunchId(launches[0]?.id || null)}
-                    className="flex items-center gap-2 rounded-xl bg-[#f0b90b] px-5 py-3 text-sm font-semibold text-[#080a0f] transition hover:bg-[#f7c933]"
-                  >
-                    Try Live Blind Launch ({launches[0]?.symbol})
-                    <ArrowRight className="h-4 w-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCreateOpen(true)}
-                    className="rounded-xl border border-white/15 bg-white/5 px-5 py-3 text-sm font-semibold text-white transition hover:bg-white/10"
-                  >
-                    Create Fair Launch
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setVaultOpen(true)}
-                    className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm font-medium text-emerald-300 transition hover:bg-emerald-500/15"
-                  >
-                    Open Shielded cBNB Vault
-                  </button>
-                </div>
-              </div>
-            </section>
-
-            {/* 4-Step Plain English Strip */}
+            {/* 4-Step Strip */}
             <HowItWorksStrip />
 
             {/* Launch Directory */}
             <section className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-end justify-between gap-3 border-b border-[#dcd9e8] pb-3">
                 <div>
-                  <h2 className="text-xl font-bold text-white">BlindPool Launches</h2>
-                  <p className="text-xs text-slate-400">
-                    Click any launch to inspect live ciphertext handles, submit a blind bid, or test stealth claiming.
+                  <h2 className="text-xl font-bold text-[#14112b]">BlindPool Launches</h2>
+                  <p className="text-xs text-[#57546e]">
+                    Select any pool to inspect encrypted ciphertexts, submit a blind bid, or test stealth claiming.
                   </p>
                 </div>
 
-                <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-[#10141e] p-1 text-xs">
+                <div className="flex items-center gap-1 rounded-[4px] border border-[#dcd9e8] bg-white p-1 text-xs">
                   {(['all', 'bidding', 'launched'] as const).map((key) => (
                     <button
                       key={key}
                       type="button"
                       onClick={() => setFilter(key)}
-                      className={`rounded-lg px-3 py-1.5 font-medium capitalize transition ${
-                        filter === key ? 'bg-white/12 text-white' : 'text-slate-400 hover:text-white'
+                      className={`rounded-[3px] px-3 py-1.5 font-semibold transition ${
+                        filter === key ? 'bg-[#261c66] text-white' : 'text-[#57546e] hover:text-[#14112b]'
                       }`}
                     >
-                      {key === 'bidding' ? 'Bidding Open' : key === 'launched' ? 'Pool Live' : 'All'}
+                      {key === 'bidding' ? 'Bidding Open' : key === 'launched' ? 'Flap Pool Live' : 'All'}
                     </button>
                   ))}
                 </div>
@@ -443,80 +480,80 @@ export default function BlindPoolHome() {
                     role="button"
                     tabIndex={0}
                     onKeyDown={(e) => e.key === 'Enter' && setSelectedLaunchId(item.id)}
-                    className="glass-card group flex cursor-pointer flex-col justify-between rounded-2xl p-5 transition hover:-translate-y-0.5 hover:border-[#f0b90b]/40"
+                    className="paper-card group flex cursor-pointer flex-col justify-between p-5 transition hover:border-[#4c22b8]"
                   >
                     <div>
                       <div className="flex items-start justify-between gap-2">
                         <div>
                           <div className="flex items-center gap-2">
-                            <h3 className="text-lg font-bold text-white group-hover:text-[#f0b90b] transition">
+                            <h3 className="text-base font-bold text-[#14112b] group-hover:text-[#4c22b8] transition">
                               {item.name}
                             </h3>
-                            <span className="font-mono-code rounded bg-white/8 px-1.5 py-0.5 text-[11px] font-semibold text-slate-300">
+                            <span className="font-mono-code rounded-[3px] bg-[#f4f3f9] px-1.5 py-0.5 text-[11px] font-semibold text-[#57546e]">
                               ${item.symbol}
                             </span>
                           </div>
-                          <p className="font-mono-code mt-0.5 text-[11px] text-slate-500">{item.address}</p>
+                          <p className="font-mono-code mt-0.5 text-[11px] text-[#57546e]">{item.address}</p>
                         </div>
 
                         <span
-                          className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${
+                          className={`rounded-[3px] border px-2 py-0.5 font-mono-code text-[10px] font-bold uppercase ${
                             item.phase === 'BIDDING'
-                              ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30'
+                              ? 'border-[#0b6b4a]/30 bg-[#e6f4ee] text-[#0b6b4a]'
                               : item.phase === 'LAUNCHED'
-                                ? 'bg-[#f0b90b]/15 text-[#f0b90b] ring-1 ring-[#f0b90b]/30'
-                                : 'bg-rose-500/15 text-rose-300 ring-1 ring-rose-500/30'
+                                ? 'border-[#9a6110]/30 bg-[#fbf0dc] text-[#9a6110]'
+                                : 'border-[#c8102e]/30 bg-[#fbe5e8] text-[#c8102e]'
                           }`}
                         >
-                          {item.phase === 'BIDDING' ? 'Bidding Open' : item.phase === 'LAUNCHED' ? 'Pool Live' : 'Refund'}
+                          {item.phase === 'BIDDING' ? 'Open' : item.phase === 'LAUNCHED' ? 'Flap Live' : 'Refund'}
                         </span>
                       </div>
 
-                      <p className="mt-3 line-clamp-2 text-xs leading-relaxed text-slate-400">{item.tagline}</p>
+                      <p className="mt-3 line-clamp-2 text-xs leading-relaxed text-[#57546e]">{item.tagline}</p>
 
-                      <div className="mt-4 grid grid-cols-2 gap-2 rounded-xl border border-white/6 bg-[#0a0d14] p-3 text-xs">
+                      <div className="mt-4 grid grid-cols-2 gap-2 rounded-[4px] border border-[#efeef6] bg-[#f4f3f9] p-3 text-xs">
                         <div>
-                          <span className="text-[10px] uppercase text-slate-500">Target LP</span>
-                          <p className="font-mono-code font-semibold text-white">{item.targetRaiseBnb} BNB</p>
+                          <span className="font-mono-code text-[10px] uppercase text-[#57546e]">Target LP</span>
+                          <p className="font-mono-code font-bold text-[#14112b]">{item.targetRaiseBnb} BNB</p>
                         </div>
                         <div>
-                          <span className="text-[10px] uppercase text-slate-500">Max / Wallet</span>
-                          <p className="font-mono-code font-semibold text-[#f0b90b]">{item.maxBidPerWalletBnb} BNB</p>
+                          <span className="font-mono-code text-[10px] uppercase text-[#57546e]">Max / Wallet</span>
+                          <p className="font-mono-code font-bold text-[#4c22b8]">{item.maxBidPerWalletBnb} BNB</p>
                         </div>
                         <div>
-                          <span className="text-[10px] uppercase text-slate-500">Committed</span>
+                          <span className="font-mono-code text-[10px] uppercase text-[#57546e]">Committed</span>
                           {item.phase === 'BIDDING' ? (
-                            <p className="flex items-center gap-1 font-semibold text-emerald-400">
-                              <Lock className="h-3 w-3" /> Encrypted
+                            <p className="flex items-center gap-1 font-bold text-[#0b6b4a]">
+                              <Lock className="h-3 w-3" /> Sealed
                             </p>
                           ) : (
-                            <p className="font-mono-code font-semibold text-emerald-300">
+                            <p className="font-mono-code font-bold text-[#0b6b4a]">
                               {item.revealedTotalBnb?.toFixed(2)} BNB
                             </p>
                           )}
                         </div>
                         <div>
-                          <span className="text-[10px] uppercase text-slate-500">Bidders</span>
-                          <p className="font-mono-code flex items-center gap-1 font-semibold text-white">
-                            <Users className="h-3 w-3 text-slate-400" /> {item.bidders.length}
+                          <span className="font-mono-code text-[10px] uppercase text-[#57546e]">Bidders</span>
+                          <p className="font-mono-code flex items-center gap-1 font-bold text-[#14112b]">
+                            <Users className="h-3 w-3 text-[#57546e]" /> {item.bidders.length}
                           </p>
                         </div>
                       </div>
                     </div>
 
-                    <div className="mt-4 flex items-center justify-between border-t border-white/6 pt-3 text-xs">
-                      <span className="flex items-center gap-1 text-slate-400">
+                    <div className="mt-4 flex items-center justify-between border-t border-[#efeef6] pt-3 text-xs">
+                      <span className="flex items-center gap-1 text-[#57546e]">
                         {item.phase === 'BIDDING' ? (
                           <>
-                            <Clock className="h-3.5 w-3.5 text-[#f0b90b]" /> {item.endsInMinutes}m left
+                            <Clock className="h-3.5 w-3.5 text-[#4c22b8]" /> {item.endsInMinutes}m left
                           </>
                         ) : (
                           <>
-                            <Flame className="h-3.5 w-3.5 text-[#f0b90b]" /> Flap V2 LP Burned
+                            <Flame className="h-3.5 w-3.5 text-[#9a6110]" /> Flap V2 LP Burned
                           </>
                         )}
                       </span>
-                      <span className="flex items-center gap-1 font-semibold text-white group-hover:text-[#f0b90b]">
+                      <span className="flex items-center gap-1 font-semibold text-[#4c22b8]">
                         Enter Room <ArrowRight className="h-3.5 w-3.5" />
                       </span>
                     </div>
@@ -527,20 +564,20 @@ export default function BlindPoolHome() {
           </div>
         )}
 
-        {/* Footer — Verified Infrastructure */}
-        <footer className="mt-14 border-t border-white/8 pt-6 text-xs text-slate-500">
+        {/* Footer */}
+        <footer className="mt-14 border-t border-[#dcd9e8] pt-6 text-xs text-[#57546e]">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-2">
-              <Shield className="h-4 w-4 text-[#f0b90b]" />
-              <span className="font-semibold text-slate-300">BlindPool</span>
-              <span>· Built for BNB Chain Privacy Hackathon (Zama FHE + Flap Pool Launch)</span>
+              <Shield className="h-4 w-4 text-[#261c66]" />
+              <span className="font-bold text-[#14112b]">BlindPool</span>
+              <span>· Zama FHE + Flap Pool Launch on BNB Smart Chain Testnet</span>
             </div>
             <div className="flex flex-wrap items-center gap-4 font-mono-code text-[11px]">
               <a
                 href={`${BSC_TESTNET.explorerUrl}/address/${DEPLOYED_ADDRESSES.cBNB}`}
                 target="_blank"
                 rel="noreferrer"
-                className="flex items-center gap-1 hover:text-emerald-400"
+                className="flex items-center gap-1 hover:text-[#4c22b8]"
               >
                 cBNB: {shortenAddress(DEPLOYED_ADDRESSES.cBNB)} <ExternalLink className="h-3 w-3" />
               </a>
@@ -548,15 +585,15 @@ export default function BlindPoolHome() {
                 href={`${BSC_TESTNET.explorerUrl}/address/${DEPLOYED_ADDRESSES.factory}`}
                 target="_blank"
                 rel="noreferrer"
-                className="flex items-center gap-1 hover:text-[#f0b90b]"
+                className="flex items-center gap-1 hover:text-[#4c22b8]"
               >
-                BlindPool Factory: {shortenAddress(DEPLOYED_ADDRESSES.factory)} <ExternalLink className="h-3 w-3" />
+                Factory: {shortenAddress(DEPLOYED_ADDRESSES.factory)} <ExternalLink className="h-3 w-3" />
               </a>
               <a
                 href={`${BSC_TESTNET.explorerUrl}/address/${BSC_TESTNET.flapPortal}`}
                 target="_blank"
                 rel="noreferrer"
-                className="flex items-center gap-1 hover:text-[#f0b90b]"
+                className="flex items-center gap-1 hover:text-[#4c22b8]"
               >
                 Flap Portal: {shortenAddress(BSC_TESTNET.flapPortal)} <ExternalLink className="h-3 w-3" />
               </a>

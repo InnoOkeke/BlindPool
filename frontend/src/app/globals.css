@@ -1,35 +1,81 @@
 @import "tailwindcss";
 
 :root {
-  --bg-canvas: #080a0f;
-  --bg-card: #10141e;
-  --bg-elevated: #161c2a;
-  --border-subtle: rgba(255, 255, 255, 0.08);
-  --bnb-gold: #f0b90b;
-  --shield-green: #10b981;
+  --color-field-deep: #17113d;
+  --color-field: #261c66;
+  --color-field-bright: #3d2793;
+  --color-flag: #4c22b8;
+  --color-flag-deep: #3b1a92;
+  --color-flag-wash: #ece8fb;
+  --color-mint: #d6ccfb;
+  --color-page: #f7f7fa;
+  --color-paper: #ffffff;
+  --color-paper-shade: #f4f3f9;
+  --color-ink: #14112b;
+  --color-ink-soft: #57546e;
+  --color-rule: #dcd9e8;
+  --color-line: #14112b;
+  --color-ok: #0b6b4a;
+  --color-ok-wash: #e6f4ee;
+  --color-stamp: #c8102e;
+  --color-stamp-wash: #fbe5e8;
+  --color-query: #9a6110;
+  --color-query-wash: #fbf0dc;
 }
 
 html,
 body {
-  background-color: var(--bg-canvas);
-  color: #f3f5f8;
-  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  background-color: var(--color-page);
+  color: var(--color-ink);
+  font-family: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background-color: var(--color-flag);
+  color: var(--color-paper);
 }
 
 .font-mono-code {
-  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
 }
 
-.glass-card {
-  background: linear-gradient(180deg, rgba(18, 23, 35, 0.92) 0%, rgba(12, 16, 25, 0.96) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+.paper-card {
+  background-color: var(--color-paper);
+  border: 1px solid var(--color-rule);
+  border-radius: 4px;
 }
 
-.glow-gold {
-  box-shadow: 0 0 0 1px rgba(240, 185, 11, 0.25), 0 12px 32px -12px rgba(240, 185, 11, 0.22);
+.paper-card-strong {
+  background-color: var(--color-paper);
+  border: 1.5px solid var(--color-line);
+  border-radius: 4px;
 }
 
-.glow-emerald {
-  box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.28), 0 12px 32px -12px rgba(16, 185, 129, 0.18);
+.stamp-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  border: 2px solid var(--color-stamp);
+  color: var(--color-stamp);
+  background-color: var(--color-paper);
+  border-radius: 4px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.stamp-badge-ok {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  border: 2px solid var(--color-ok);
+  color: var(--color-ok);
+  background-color: var(--color-ok-wash);
+  border-radius: 4px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
 }
