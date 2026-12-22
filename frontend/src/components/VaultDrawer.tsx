@@ -153,8 +153,8 @@ export function VaultDrawer({
             <div className="flex items-center gap-2 rounded-[4px] border border-[#14112b] bg-white px-3.5 py-2.5 focus-within:border-[#4c22b8]">
               <input
                 type="number"
-                step={mode === 'live' ? '0.001' : '0.1'}
-                min="0.0001"
+                step="any"
+                min="0.000001"
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
                 className="font-mono-code w-full bg-transparent text-lg font-bold text-[#14112b] outline-none"

@@ -127,8 +127,8 @@ export function CreateLaunchModal({
               <label className="mb-1 block text-xs font-semibold text-[#14112b]">Target LP (BNB)</label>
               <input
                 type="number"
-                step="0.005"
-                min="0.005"
+                step="any"
+                min="0.001"
                 value={targetRaiseBnb}
                 onChange={(e) => setTargetRaiseBnb(e.target.value)}
                 className="font-mono-code w-full rounded-[4px] border border-[#dcd9e8] bg-white px-3 py-2 text-sm text-[#14112b] outline-none focus:border-[#4c22b8]"
@@ -138,8 +138,8 @@ export function CreateLaunchModal({
               <label className="mb-1 block text-xs font-semibold text-[#14112b]">Max / Wallet</label>
               <input
                 type="number"
-                step="0.001"
-                min="0.001"
+                step="any"
+                min="0.0001"
                 value={maxBidPerWalletBnb}
                 onChange={(e) => setMaxBidPerWalletBnb(e.target.value)}
                 className="font-mono-code w-full rounded-[4px] border border-[#dcd9e8] bg-white px-3 py-2 text-sm text-[#14112b] outline-none focus:border-[#4c22b8]"

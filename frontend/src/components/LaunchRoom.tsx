@@ -372,8 +372,8 @@ export function LaunchRoom({
                       <input
                         id="bid-amount"
                         type="number"
-                        step={launch.isLiveOnchain ? '0.0005' : '0.05'}
-                        min="0.0001"
+                        step="any"
+                        min="0.000001"
                         value={bidInput}
                         onChange={(e) => setBidInput(e.target.value)}
                         className="font-mono-code w-full bg-transparent text-lg font-bold text-[#14112b] outline-none"
