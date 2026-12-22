@@ -41,8 +41,10 @@ import {
   makeShortAddress,
 } from '@/lib/simulator';
 import {
+  addCleanBscTestnetRpc,
   bscTestnetPublicClient,
   connectInjectedWallet,
+  formatWalletError,
   getInjectedWalletClient,
   shortenAddress,
 } from '@/lib/wallet';
@@ -192,7 +194,7 @@ export default function BlindPoolHome() {
         await refreshLiveLaunches(account);
       } catch (err: unknown) {
         setVaultStatus(null);
-        setWalletError(err instanceof Error ? err.message : 'BSC Testnet shield transaction failed.');
+        setWalletError(formatWalletError(err, 'BSC Testnet shield transaction failed.'));
       } finally {
         setVaultBusy(false);
       }
@@ -256,7 +258,7 @@ export default function BlindPoolHome() {
         await refreshLiveLaunches(account);
       } catch (err: unknown) {
         setVaultStatus(null);
-        setWalletError(err instanceof Error ? err.message : 'Live unshield failed.');
+        setWalletError(formatWalletError(err, 'Live unshield failed.'));
       } finally {
         setVaultBusy(false);
       }
@@ -324,7 +326,7 @@ export default function BlindPoolHome() {
           setActionStatus(`Live BlindPool deployed on BSC Testnet! Flap vanity token locked: ${predictedToken}`);
         }
       } catch (err: unknown) {
-        setWalletError(err instanceof Error ? err.message : 'Live BSC Testnet launch creation failed.');
+        setWalletError(formatWalletError(err, 'Live BSC Testnet launch creation failed.'));
       } finally {
         setCreatingLaunch(false);
         setCreateProgress(null);
@@ -415,7 +417,7 @@ export default function BlindPoolHome() {
         await refreshLiveLaunches(account);
       } catch (err: unknown) {
         setActionStatus(null);
-        setWalletError(err instanceof Error ? err.message : 'Encrypted bid submission failed.');
+        setWalletError(formatWalletError(err, 'Encrypted bid submission failed.'));
       } finally {
         setActionPending(false);
       }
@@ -857,9 +859,20 @@ export default function BlindPoolHome() {
 
       <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
         {walletError && (
-          <div className="mb-5 flex items-center gap-2 rounded-[4px] border border-[#c8102e] bg-[#fbe5e8] px-4 py-3 text-xs font-medium text-[#c8102e]">
-            <AlertCircle className="h-4 w-4 shrink-0" />
-            <span>{walletError}</span>
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-[4px] border border-[#c8102e] bg-[#fbe5e8] px-4 py-3 text-xs font-medium text-[#c8102e]">
+            <div className="flex items-start gap-2">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{walletError}</span>
+            </div>
+            {walletError.includes('zan.top') && (
+              <button
+                type="button"
+                onClick={() => void addCleanBscTestnetRpc().catch(() => undefined)}
+                className="shrink-0 rounded-[4px] bg-[#c8102e] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#a30c25]"
+              >
+                Add Free PublicNode RPC
+              </button>
+            )}
           </div>
         )}
 
