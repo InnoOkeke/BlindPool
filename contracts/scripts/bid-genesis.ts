@@ -3,12 +3,12 @@ import { resolve } from 'node:path';
 import { network } from 'hardhat';
 import { setFhevmRuntimeConfig, initFhevmRuntime, createFhevmClient } from '@fhevm/sdk/viem';
 import { bscTestnet as fhevmBscTestnet, sepolia as fhevmSepolia } from '@fhevm/sdk/chains';
-import { createPublicClient, formatEther, http, parseEther, zeroHash, type Address, type Hex } from 'viem';
+import { createPublicClient, formatEther, http, parseEther, parseGwei, zeroHash, type Address, type Hex } from 'viem';
 import { sepolia as viemSepolia } from 'viem/chains';
 
-const GENESIS_LAUNCHER = '0xa9415e56266E5C306c7E931812B349D1BA484Dcf' as Address;
-const PREDICTED_FLAP_TOKEN = '0x02aB01167a020890339426773731e01B74Ba7777' as Address;
-const CREATE_LAUNCH_TX = '0x438e0b07f3c96ca51aaac0968699a7cec05dcf2d58bdcefa509622e2d23656c4' as Hex;
+const GENESIS_LAUNCHER = '0xAc475F4cBd0796f05e8BC47F8135e9F7ed04Ee19' as Address;
+const PREDICTED_FLAP_TOKEN = '0x6F357467BF94e545507256D0570dF2354ECD7777' as Address;
+const CREATE_LAUNCH_TX = '0x07c6f336fcf36aaaa0ce5775e4811903039e449cda7e8c2ff0665def28b799ef' as Hex;
 
 async function main() {
   const manifestPath = resolve(process.cwd(), 'deployments', 'bscTestnet.json');
@@ -31,7 +31,7 @@ async function main() {
   let shieldTx: Hex | null = null;
   if (balHandle === zeroHash) {
     console.log(`   ⏳ Shielding 0.002 tBNB into encrypted cBNB...`);
-    shieldTx = await cBNB.write.shield([deployer.account.address], { value: parseEther('0.002') });
+    shieldTx = await cBNB.write.shield([deployer.account.address], { value: parseEther('0.002'), gasPrice: parseGwei('1') });
     await publicClient.waitForTransactionReceipt({ hash: shieldTx });
     console.log(`   ✔ Shield tx confirmed: ${shieldTx}`);
   }
@@ -40,7 +40,7 @@ async function main() {
   const isOp = await cBNB.read.isOperator([deployer.account.address, GENESIS_LAUNCHER]);
   if (!isOp) {
     const until = Math.floor(Date.now() / 1000) + 30 * 24 * 3600;
-    const opTx = await cBNB.write.setOperator([GENESIS_LAUNCHER, until]);
+    const opTx = await cBNB.write.setOperator([GENESIS_LAUNCHER, until], { gasPrice: parseGwei('1') });
     await publicClient.waitForTransactionReceipt({ hash: opTx });
     console.log(`   ✔ Operator approved:   ${opTx}`);
   }
@@ -81,7 +81,7 @@ async function main() {
   console.log(`   ✔ Zama ZK Input Proof generated! Handle: ${externalHandle}`);
   console.log(`   ⏳ Submitting placeBlindBid() onchain to BSC Testnet...`);
 
-  const bidTx = await launcher.write.placeBlindBid([externalHandle, encrypted.inputProof as Hex]);
+  const bidTx = await launcher.write.placeBlindBid([externalHandle, encrypted.inputProof as Hex], { gasPrice: parseGwei('1') });
   const receipt = await publicClient.waitForTransactionReceipt({ hash: bidTx });
   if (receipt.status !== 'success') throw new Error('placeBlindBid reverted');
 

@@ -46,17 +46,23 @@ BNB_Privacy/
 │   ├── contracts/
 │   │   ├── ConfidentialBNB.sol            # ERC-7984-style encrypted wrapped BNB (6-dec euint64 + KMS unshield)
 │   │   ├── BlindPoolLauncher.sol          # FHE sealed-bid auction + Flap Pool Launch Launcher (LauncherBase + IStrategy)
-│   │   ├── BlindPoolLauncherFactory.sol   # Flap lf-v1 LauncherFactoryBase + UpgradeableBeacon (Guardian-only)
+│   │   ├── BlindPoolLauncherFactory.sol   # Flap lf-v1 LauncherFactoryBase + quoteCreationFee + UpgradeableBeacon (Guardian-only)
 │   │   ├── interfaces/IConfidentialBNB.sol
 │   │   ├── flap/                          # Canonical Flap Pool Launch (pl-v1 / lf-v1) interfaces
 │   │   └── mocks/MockFlapPortal.sol       # Full local Flap Direct Launch Portal stand-in for testing
 │   ├── scripts/deploy.ts                  # Local & BSC Testnet (Chain 97) deployment script
 │   └── test/BlindPool.test.ts             # 5 end-to-end Zama FHEVM + Flap Pool Launch test suites
+├── flap-ui/
+│   ├── blindpool-launcher/                # Official Flap UI template package (launcher-config-preview/v1, en/zh/ko)
+│   │   ├── Component.tsx                  # LauncherConfig + Launcher surfaces for Flap Workbench Preview
+│   │   ├── manifest.json                  # BSC Testnet (97) reads & wallet-bridge actions manifest
+│   │   └── i18n.json                      # English, Chinese, and Korean translations
+│   └── dist/blindpool-launcher.zip        # Validated 3-file Flap Workbench ZIP ready for Flap UI Preview
 └── frontend/
     └── src/
-        ├── app/page.tsx                   # BlindPool app (Interactive Demo + BSC Testnet Live mode)
+        ├── app/page.tsx                   # BlindPool Zama FHE web demo (Interactive Demo + BSC Testnet Live mode)
         ├── components/                    # Navbar, HowItWorksStrip, LaunchRoom, CreateLaunchModal, VaultDrawer
-        └── lib/                           # BSC Testnet & Flap/Zama ABIs, wallet connector, interactive simulator
+        └── lib/                           # BSC Testnet & Flap/Zama ABIs, FHEVM SDK relayer client, wallet connector
 ```
 
 ---
@@ -66,12 +72,13 @@ BNB_Privacy/
 | Contract | Address (BSC Testnet) |
 | :--- | :--- |
 | **`ConfidentialBNB (cBNB)`** | [`0xb4b227ef70bc37a12310412b0884f1b9d635ee16`](https://testnet.bscscan.com/address/0xb4b227ef70bc37a12310412b0884f1b9d635ee16) |
-| **`BlindPoolLauncherFactory` (`lf-v1`)** | [`0x7b851ccf56ede227dafe9300f71e58a7465f8343`](https://testnet.bscscan.com/address/0x7b851ccf56ede227dafe9300f71e58a7465f8343) |
-| **`BlindPoolLauncher` (Beacon Impl)** | [`0x4B707B10E48E745267a5ba9C28B008D10867e9CD`](https://testnet.bscscan.com/address/0x4B707B10E48E745267a5ba9C28B008D10867e9CD) |
-| **Genesis Launch (`BlindPool Genesis — $BPOOL`)** | [`0xa9415e56266E5C306c7E931812B349D1BA484Dcf`](https://testnet.bscscan.com/address/0xa9415e56266E5C306c7E931812B349D1BA484Dcf) |
-| **Locked Flap `0x7777` Token Address** | `0x02aB01167a020890339426773731e01B74Ba7777` |
+| **`BlindPoolLauncherFactory` (`lf-v1` + `quoteCreationFee`)** | [`0x97375cabd8b9ddcaadd9cbeec35f59e02564a706`](https://testnet.bscscan.com/address/0x97375cabd8b9ddcaadd9cbeec35f59e02564a706) |
+| **`BlindPoolLauncher` (Beacon Impl)** | [`0xfD60D3B163de5Cce9f17f0524520c81BB362F452`](https://testnet.bscscan.com/address/0xfD60D3B163de5Cce9f17f0524520c81BB362F452) |
+| **Genesis Launch (`BlindPool Genesis — $BPOOL`)** | [`0xAc475F4cBd0796f05e8BC47F8135e9F7ed04Ee19`](https://testnet.bscscan.com/address/0xAc475F4cBd0796f05e8BC47F8135e9F7ed04Ee19) |
+| **Locked Flap `0x7777` Token Address** | `0x6F357467BF94e545507256D0570dF2354ECD7777` |
+| **Genesis `createDirectLaunch()` Tx Proof** | [`0x07c6f336...99ef`](https://testnet.bscscan.com/tx/0x07c6f336fcf36aaaa0ce5775e4811903039e449cda7e8c2ff0665def28b799ef) |
 | **Live Zama FHE `shield()` Tx Proof** | [`0x7dd68cac...0d1c`](https://testnet.bscscan.com/tx/0x7dd68cac8829ac3b82c6874d75c29d404b4a5dbed2a70e99c947bce3270c0d1c) |
-| **Live Zama FHE `placeBlindBid()` Tx Proof** | [`0xb8b019a1...dcc4`](https://testnet.bscscan.com/tx/0xb8b019a1d973163bf65e2558cde4f821fa4449a2b8114cb3b0baccd82f42dcc4) |
+| **Live Zama FHE `placeBlindBid()` Tx Proof** | [`0xc9456a20...1b90`](https://testnet.bscscan.com/tx/0xc9456a200c1b410b8a253944aa88217b9e0a7015c22bcfefbe381f6fbf3e1b90) |
 
 ### Protocol Dependencies (BSC Testnet)
 - **Flap Direct Launch Portal (Hub):** `0x000042108465206185A077Edc3F3fd2b49060000`

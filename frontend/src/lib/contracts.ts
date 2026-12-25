@@ -19,8 +19,8 @@ export const BSC_TESTNET = {
 
 export const DEPLOYED_ADDRESSES = {
   cBNB: (process.env.NEXT_PUBLIC_CBNB_ADDRESS || '0xb4b227ef70bc37a12310412b0884f1b9d635ee16') as Address,
-  factory: (process.env.NEXT_PUBLIC_FACTORY_ADDRESS || '0x7b851ccf56ede227dafe9300f71e58a7465f8343') as Address,
-  beaconImplementation: '0x4B707B10E48E745267a5ba9C28B008D10867e9CD' as Address,
+  factory: (process.env.NEXT_PUBLIC_FACTORY_ADDRESS || '0x97375cabd8b9ddcaadd9cbeec35f59e02564a706') as Address,
+  beaconImplementation: '0xfD60D3B163de5Cce9f17f0524520c81BB362F452' as Address,
 };
 
 export const CBNB_RATE = 10n ** 12n; // 1 cBNB unit = 0.000001 BNB (6 decimals)

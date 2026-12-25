@@ -22,6 +22,7 @@ describe('BlindPool — Anti-Sniper FHE Launchpad + Flap Pool Launch', async fun
   }
 
   async function deployStack() {
+    await increaseTime(60);
     const portal = await viem.deployContract('MockFlapPortal');
     const cBNB = await viem.deployContract('ConfidentialBNB');
     const factory = await viem.deployContract('BlindPoolLauncherFactory', [
@@ -417,6 +418,10 @@ describe('BlindPool — Anti-Sniper FHE Launchpad + Flap Pool Launch', async fun
     );
 
     // Clear and launch
+    assert.equal(await factory.read.quoteCreationFee(), await portal.read.SALT_LOCK_FEE());
+    assert.equal(await launcher.read.launched(), false);
+    assert.equal(await launcher.read.revealedTotalWei(), 0n);
+
     await launcher.write.closeBidding();
     const totalDec = await fhevm.helpers.decryptPublicUint64WithSignatures({
       euint64: await launcher.read.getEncryptedTotalCommitted(),
@@ -425,6 +430,7 @@ describe('BlindPool — Anti-Sniper FHE Launchpad + Flap Pool Launch', async fun
       totalDec.clearValue,
       totalDec.checkSignaturesArgs.decryptionProof,
     ]);
+    assert.equal(await launcher.read.revealedTotalWei(), totalDec.clearValue * RATE);
     const reqId = await launcher.read.liquidityUnshieldRequestId();
     const unshieldDec = await fhevm.helpers.decryptPublicUint64WithSignatures({
       euint64: await cBNB.read.getUnshieldHandle([reqId]),
@@ -433,6 +439,7 @@ describe('BlindPool — Anti-Sniper FHE Launchpad + Flap Pool Launch', async fun
       unshieldDec.clearValue,
       unshieldDec.checkSignaturesArgs.decryptionProof,
     ]);
+    assert.equal(await launcher.read.launched(), true);
 
     // Non-bidder Bob cannot settle
     await assert.rejects(launcher.write.prepareMySettlement({ account: bob.account }));

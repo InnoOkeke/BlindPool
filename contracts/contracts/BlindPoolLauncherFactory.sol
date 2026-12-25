@@ -3,6 +3,7 @@ pragma solidity ^0.8.27;
 
 import {LibClone} from "solady/src/utils/LibClone.sol";
 import {UpgradeableBeacon} from "solady/src/utils/UpgradeableBeacon.sol";
+import {IPortal} from "./flap/IPortal.sol";
 import {LauncherFactoryBase} from "./flap/LauncherFactoryBase.sol";
 import {LauncherDataSchema, FieldDescriptor} from "./flap/IVaultSchemas.sol";
 import {BlindPoolLauncher, BlindPoolConfig} from "./BlindPoolLauncher.sol";
@@ -94,6 +95,12 @@ contract BlindPoolLauncherFactory is LauncherFactoryBase {
 
     function beaconImplementation() external view returns (address) {
         return UpgradeableBeacon(beacon).implementation();
+    }
+
+    /// @notice Returns the required native BNB creation fee (Flap Portal salt-lock fee) in wei
+    ///         so Flap's Launcher creation UI (`host.quote()`) can auto-populate `msg.value`.
+    function quoteCreationFee() external view returns (uint256) {
+        return IPortal(hub).SALT_LOCK_FEE();
     }
 
     function getLaunchCount() external view returns (uint256) {

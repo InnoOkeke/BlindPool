@@ -473,6 +473,16 @@ contract BlindPoolLauncher is LauncherBase, Initializable, IStrategy {
         return uint256(maxBidPerWalletUnits) * cBNB.RATE();
     }
 
+    /// @notice Returns publicly revealed aggregate demand in wei once bidding closes (0 while hidden).
+    function revealedTotalWei() external view returns (uint256) {
+        return uint256(revealedTotalUnits) * cBNB.RATE();
+    }
+
+    /// @notice Convenience boolean for Flap Launcher UI hosts (`state == LAUNCHED`).
+    function launched() external view returns (bool) {
+        return state == LaunchState.LAUNCHED;
+    }
+
     // ─────────────────────────────────────────────────────────────────────────
     // Flap Launch Parameters
     // ─────────────────────────────────────────────────────────────────────────
